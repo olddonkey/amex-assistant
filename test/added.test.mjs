@@ -161,6 +161,36 @@ test('addedStats sums postings and counts pending/expiring', () => {
   assert.equal(stats.expiring, 1, 'only SOON is within 7 days');
 });
 
+test('addedStats narrows to a single card or a multi-card selection', () => {
+  const cards = [card('A', [
+    offer('O1', 'SOON', {expiration: {text: 'til 7/9'}}),
+    offer('O2', 'FAR', {expiration: {text: 'til 9/1'}}),
+  ]), card('B', [
+    offer('O3', 'SOON', {expiration: {text: 'til 7/9'}}),
+  ]), card('C', [
+    offer('O5', 'ONLYC', {expiration: {text: 'til 7/8'}}),
+  ])];
+  const redeemed = new Map([
+    ['A', [offer('O1', 'SOON', {savingsAmount: '$15'})]],
+    ['B', [offer('O4', 'DONE', {savingsAmount: '$50'})]],
+  ]);
+  const groups = buildAddedIndex(cards, redeemed, NOW);
+
+  // Card A alone: SOON posted ($15), FAR pending.
+  const a = addedStats(groups, 'A');
+  assert.equal(a.redeemedAmount, 15);
+  assert.equal(a.pending, 1);
+  assert.equal(a.expiring, 0);
+  assert.deepEqual(addedStats(groups, ['A']), a, 'list form == token form');
+
+  // A + B: SOON is pending (B hasn't posted), FAR pending, DONE posted;
+  // ONLYC (card C) is out of scope.
+  const ab = addedStats(groups, ['A', 'B']);
+  assert.equal(ab.redeemedAmount, 65);
+  assert.equal(ab.pending, 2);
+  assert.equal(ab.expiring, 1);
+});
+
 test('offerExpiryDays parses text dates and rolls past m/d forward', () => {
   assert.equal(
     offerExpiryDays({expiration: {text: 'Expires 7/9'}}, NOW), 2);
