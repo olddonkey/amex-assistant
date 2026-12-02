@@ -200,9 +200,11 @@
       cardGroupPrimary: '主卡',
       cardGroupSupp: '附属卡',
       onlyThisCard: '只看这张',
+      onlyCardAria: '只看 {card}',
       searchCards: '搜索卡片或尾号',
       noMatchingCards: '没有匹配的卡',
       cardReadFailedShort: '读取失败',
+      prunedSelectionNote: '已按所选卡片收窄，移除了 {n} 次其他卡的待添加',
       selectAllAddable: '全选可加',
       clearSelection: '清空',
       listHeadAddable: '{n} 个可加 OFFER',
@@ -399,9 +401,12 @@
       cardGroupPrimary: 'Primary',
       cardGroupSupp: 'Additional',
       onlyThisCard: 'Only',
+      onlyCardAria: 'Only {card}',
       searchCards: 'Search cards or digits',
       noMatchingCards: 'No matching cards',
       cardReadFailedShort: 'Read failed',
+      prunedSelectionNote:
+        'Narrowed to selected cards ({n} other-card adds removed)',
       selectAllAddable: 'Select all eligible',
       clearSelection: 'Clear',
       listHeadAddable: 'Eligible offers: {n}',
@@ -2463,6 +2468,39 @@
   }
 
   /**
+   * Resolves a card's primary label and trailing digits for the dropdown,
+   * sharing the `family -> shortName -> name -> …tail` fallback chain between
+   * the trigger and the menu rows. `digits` comes back `''` when the label
+   * itself already fell back to `…digits` so callers never render
+   * `…1234 …1234`.
+   * @param {?Object} card CardSnapshot-like object.
+   * @param {string} token Card token fallback.
+   * @return {{label: string, digits: string}} Non-empty label and digits.
+   */
+  function cardOptionParts(card, token) {
+    const tail = String(token).slice(-4);
+    const digits = (card && card.digits) || tail;
+    const raw = (card && (card.family || card.shortName || card.name)) || '';
+    if (!raw || raw === `…${digits}` || raw === `…${tail}`) {
+      return {label: `…${digits}`, digits: ''};
+    }
+    return {label: raw, digits};
+  }
+
+  /**
+   * Whether the "只看多卡" condition filter is meaningful for `cf`: requires at
+   * least two cards in scope (a 1-card scope can never have 2+ addable cards).
+   * @param {!Array<{token: string}>} cards Cards offered by the dropdown.
+   * @param {?CardFilter|undefined} cf Active card filter.
+   * @return {boolean} True when 2+ cards remain in scope.
+   */
+  function canFilterMulti(cards, cf) {
+    const tokens = cards.map((c) => c.token);
+    const sel = cardFilterTokens(normalizeCardFilter(cf, tokens));
+    return (sel ? sel.length : tokens.length) >= 2;
+  }
+
+  /**
    * Builds the card dropdown's option model: an "all cards" row plus the
    * cards split into primary and supplementary groups (each kept in snapshot
    * order), narrowed by a search query over family / digits / name.
@@ -2486,10 +2524,9 @@
     const groups = [{kind: 'primary', options: []},
       {kind: 'supp', options: []}];
     for (const card of cards) {
-      const label = card.family || card.shortName || card.name ||
-          `…${String(card.token).slice(-4)}`;
-      const digits = card.digits || String(card.token).slice(-4);
-      if (q && !`${label} ${digits} ${card.name || ''}`.toLowerCase()
+      const {label, digits} = cardOptionParts(card, card.token);
+      const searchDigits = digits || String(card.token).slice(-4);
+      if (q && !`${label} ${searchDigits} ${card.name || ''}`.toLowerCase()
         .includes(q)) {
         continue;
       }
@@ -2517,14 +2554,21 @@
    * when narrowing `cardFilter` so queued adds never target filtered-out cards.
    * @param {!Map<string, !Set<string>>} selected Offer key -> card token set.
    * @param {?CardFilter|undefined} cf Active card filter.
+   * @return {number} How many (offer, card) pairs were removed.
    */
   function pruneSelectedToFilter(selected, cf) {
-    if (!cardFilterTokens(cf)) return;
+    if (!cardFilterTokens(cf)) return 0;
+    let dropped = 0;
     for (const [key, tokens] of selected) {
-      const kept = new Set([...tokens].filter((tk) => cardFilterHas(cf, tk)));
+      const kept = new Set();
+      for (const tk of tokens) {
+        if (cardFilterHas(cf, tk)) kept.add(tk);
+        else dropped++;
+      }
       if (kept.size) selected.set(key, kept);
       else selected.delete(key);
     }
+    return dropped;
   }
 
   /** Functions exposed for reuse and unit testing. */
@@ -2577,6 +2621,8 @@
     cardFilterHas,
     normalizeCardFilter,
     toggleCardFilter,
+    cardOptionParts,
+    canFilterMulti,
     buildCardOptions,
     pruneSelectedToFilter,
     MESSAGES,
@@ -2627,6 +2673,8 @@
     // and the text typed in its search box.
     cardMenu: '',
     cardMenuQuery: '',
+    // Count of (offer, card) selections dropped when narrowing cardFilter.
+    prunedCount: 0,
     lastResults: new Map(),
     view: 'list',
     run: null,
@@ -3221,7 +3269,8 @@
     .subpills, .subpill, .sr input, .cfil, .grp, .cards, .logo, .cnt .c,
     .go, .lnk.rerun, .info, .banner, .cfdlg, .cf-list, .bactivate, .msg .btn,
     .bgrp, .bstats .c, .buntrack, .buntrack-item, .agrp, .actbtn, .ic.brand,
-    .cselt, .cselmenu, .cselopt, .cselq input, .cselsw, .sw,
+    .cselt, .cselmenu, .cselopt, .cselonly, .cselnote, .cselq input, .cselsw,
+    .sw,
     .expandbox, .trust-b, .cir { corner-shape: var(--se); }
 
     /* ---- header ---- */
@@ -3355,9 +3404,12 @@
     .csellist { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
     .cselgh { font-size: var(--fs-caption); font-weight: 600; color: var(--text-3);
       letter-spacing: .2px; padding: 8px 9px 3px; }
+    .cselitem { position: relative; display: flex; align-items: center; }
+    .cselitem > .cselopt { flex: 1; min-width: 0; }
     .cselopt { display: flex; align-items: center; gap: 8px; padding: 7px 9px;
       font-size: var(--fs-body); color: var(--ink2); border-radius: 7px;
       cursor: pointer; outline: none; transition: background .15s ease; }
+    .cselitem:hover > .cselopt, .cselitem:focus-within > .cselopt,
     .cselopt:hover, .cselopt:focus-visible { background: var(--panel); }
     .cselopt.on { color: var(--navy); font-weight: 700; }
     .cselopt.all { border-bottom: 1px solid var(--line3); border-radius: 7px 7px 0 0;
@@ -3375,12 +3427,27 @@
       font-weight: 600; flex: none; }
     .cselopt .ct { color: var(--text-3); font-weight: 500; flex: none;
       font-variant-numeric: tabular-nums; min-width: 18px; text-align: right; }
-    /* 只看这张: revealed on hover / keyboard focus, replaces the count. */
-    .cselonly { display: none; color: var(--amex-blue-text);
-      font-size: var(--fs-caption); font-weight: 600; flex: none; }
-    .cselopt:hover .cselonly, .cselopt:focus-visible .cselonly { display: block; }
-    .cselopt:hover .ct, .cselopt:focus-visible .ct { display: none; }
+    /* 只看这张: sibling button for valid ARIA; shown on hover / focus / touch. */
+    .cselonly { display: none; position: absolute; right: 7px;
+      background: var(--panel); border: none; border-radius: 5px;
+      padding: 2px 6px; font: inherit; color: var(--amex-blue-text);
+      font-size: var(--fs-caption); font-weight: 600; cursor: pointer; }
+    .cselonly:focus-visible { outline: 1.5px solid var(--amex-blue); }
+    .cselitem:hover .cselonly, .cselitem:focus-within .cselonly { display: block; }
+    .cselitem:hover .ct, .cselitem:focus-within .ct { visibility: hidden; }
+    @media (hover: none) {
+      .cselitem > .cselopt { padding-right: 54px; }
+      .cselonly { display: block; background: transparent; }
+    }
     .cselempty { padding: 12px 9px; font-size: var(--fs-body); color: var(--fog); }
+    .cselnote { display: flex; align-items: center; gap: 8px;
+      margin: 8px 16px 0; padding: 6px 10px; border-radius: 8px;
+      background: rgba(11,31,78,.05); color: var(--sub);
+      font-size: var(--fs-caption); line-height: 1.4; }
+    .cselnote .sp { flex: 1; }
+    .cselnote .x { border: none; background: none; color: var(--text-3);
+      font: inherit; font-size: 13px; line-height: 1; padding: 0 2px;
+      cursor: pointer; }
     .cfil { display: flex; align-items: center; gap: 6px; background: #fff;
       border: 1px solid var(--bd); color: var(--ink2); font-size: var(--fs-body);
       font-weight: 600; border-radius: var(--r-pill); padding: 6px 12px;
@@ -3391,6 +3458,7 @@
       color: var(--sub); }
     .cfil.dash.on { color: var(--navy); border-color: var(--navy);
       background: rgba(11,31,78,.06); font-weight: 700; }
+    .cfil.dash.off { opacity: .45; cursor: not-allowed; }
     .cfico { display: flex; flex: none; }
 
     /* ---- list header: count + select-all / clear (two states) ---- */
@@ -3887,6 +3955,7 @@
     .p[data-density="wide"] .ft { padding: 12px 20px; }
     .p[data-density="wide"] .cselrow { padding: 12px 20px 0; }
     .p[data-density="wide"] .csel { flex: none; width: 320px; }
+    .p[data-density="wide"] .cselnote { margin: 8px 20px 0; }
 
     /* Pinned top region (pill / search / chips / column header) on the panel bg. */
     .wtop { flex: none; }
@@ -3914,6 +3983,7 @@
     .wcheckchip.on { color: var(--navy); font-weight: 700; }
     .wcheckchip.on .bx { background: var(--navy); border-color: var(--navy);
       color: #fff; }
+    .wcheckchip.off { opacity: .45; cursor: not-allowed; }
 
     /* Column header (pinned) — its width classes are shared with the rows so
        the columns line up. */
@@ -4147,12 +4217,14 @@
   function visibleOffers() {
     const q = state.query;
     const cf = currentCardFilter('cardFilter');
+    const multiOn = state.multiOnly && canFilterMulti(state.cards, cf);
     const matches = state.offers.filter((g) => {
       if (q && !g.name.toLowerCase().includes(q)) return false;
       if (!g.cards.some((c) => cardFilterHas(cf, c.token))) return false;
-      if (state.multiOnly && addableCards(g).length < 2) return false;
+      if (multiOn && addableCards(g, cf).length < 2) return false;
       return true;
     });
+    // Unfiltered offers already sink fully-added rows via buildOfferIndex.
     if (!cardFilterTokens(cf)) return matches;
     // Sink offers already enrolled on all filtered card(s) to the bottom.
     return [...matches].sort((a, b) => {
@@ -4689,19 +4761,29 @@
     body.append(el('div', {class: 'sr'}, search));
 
     // Card filter: the multi-select card dropdown, with the condition filter
-    // 只看多卡 beside it as a dashed chip (which card vs. a filter condition).
+    // 只看多卡 beside it as a dashed chip (disabled when only 1 card is in
+    // scope, since 2+ addable cards is impossible then).
     const {counts, allCount} = addableCardCounts();
-    const multiChip = el('div',
-      {class: state.multiOnly ? 'cfil dash on' : 'cfil dash'});
+    const multiEnabled =
+        canFilterMulti(state.cards, currentCardFilter('cardFilter'));
+    const multiOn = state.multiOnly && multiEnabled;
+    const multiChip = el('div', {
+      class: `cfil dash${multiOn ? ' on' : ''}${multiEnabled ? '' : ' off'}`,
+      ...(multiEnabled ? {} : {'aria-disabled': 'true'}),
+    });
     const mico = el('span', {class: 'cfico'});
     mico.innerHTML = MULTICARD_SVG;
     multiChip.append(mico, document.createTextNode(t('multiOnly')));
-    multiChip.onclick = () => {
-      state.multiOnly = !state.multiOnly;
-      render();
-    };
+    if (multiEnabled) {
+      multiChip.onclick = () => {
+        state.multiOnly = !state.multiOnly;
+        render();
+      };
+    }
     body.append(el('div', {class: 'cselrow'},
       renderCardSelect('cardFilter', counts, allCount), multiChip));
+    const pruneNote = renderPruneNotice();
+    if (pruneNote) body.append(pruneNote);
 
     // List header: addable count + 全选可加 when nothing is selected; flips to
     // 已选 N 个 + 清空 once a selection exists. refreshListHead keeps it live.
@@ -4865,16 +4947,56 @@
     state[key] = normalizeCardFilter(value,
       cardFilterCards(key).map((c) => c.token));
     if (key === 'cardFilter') {
-      pruneSelectedToFilter(state.selected, state.cardFilter);
+      if (!canFilterMulti(state.cards, state.cardFilter)) {
+        state.multiOnly = false;
+      }
+      state.prunedCount =
+          pruneSelectedToFilter(state.selected, state.cardFilter);
     }
     render();
   }
 
-  /** Closes any open card dropdown and re-renders. */
+  /**
+   * Dismisses any open card dropdown in place (without rebuilding the panel,
+   * so focus transitions from Tab or outside clicks stay intact).
+   */
   function closeCardMenu() {
     state.cardMenu = '';
     state.cardMenuQuery = '';
-    render();
+    if (!panelRoot) return;
+    for (const openEl of panelRoot.querySelectorAll('.csel.open')) {
+      openEl.classList.remove('open');
+      const trig = openEl.querySelector('.cselt');
+      if (trig) {
+        trig.setAttribute('aria-expanded', 'false');
+        const car = trig.querySelector('.car');
+        if (car) car.textContent = '▾';
+      }
+      openEl.querySelector('.cselmenu')?.remove();
+    }
+    panelRoot.querySelector('.ddscrim')?.remove();
+  }
+
+  /**
+   * Subtle dismissible note shown when narrowing `cardFilter` dropped queued
+   * selections on filtered-out cards.
+   * @return {?Element} Notice element, or null when nothing was pruned.
+   */
+  function renderPruneNotice() {
+    if (!state.prunedCount) return null;
+    const note = el('div', {class: 'cselnote', id: 'cselnote',
+      'role': 'status'});
+    const close = el('button', {type: 'button', class: 'x', text: '×',
+      'aria-label': t('close')});
+    close.onclick = () => {
+      state.prunedCount = 0;
+      note.remove();
+    };
+    note.append(
+      el('span', {class: 'sp',
+        text: t('prunedSelectionNote', {n: state.prunedCount})}),
+      close);
+    return note;
   }
 
   /**
@@ -4893,8 +5015,8 @@
    * The card dropdown bound to one filter key. The trigger reads 全部卡, the
    * one selected card, or 「N 张卡」 with stacked card art; the menu lists
    * 全部卡 then the cards grouped primary / supplementary, each a checkbox
-   * row with a per-view count and a hover/focus 只看这张 shortcut. Ticks
-   * apply live. Click-outside closing is the shared .ddscrim (see render()).
+   * row with a per-view count and a sibling 只看这张 button. Ticks apply live;
+   * closing (click-outside scrim, Esc, or Tab out) updates in place.
    * @param {string} key State key: 'cardFilter', 'addedCardFilter' or
    *     'benefitCardFilter'.
    * @param {!Map<string, number>=} counts Per-card count shown on the right.
@@ -4907,19 +5029,21 @@
     const cf = currentCardFilter(key);
     const sel = cardFilterTokens(cf);
     const open = state.cardMenu === key;
+    const listId = `csellist-${key}`;
     const wrap = el('div', {class: open ? 'csel open' : 'csel'});
 
     let label = t('allCards');
     let digits = '';
     if (sel && sel.length === 1) {
-      const c = cardOf(sel[0]);
-      label = c ? c.family : '';
-      digits = `…${c ? c.digits : sel[0].slice(-4)}`;
+      const parts = cardOptionParts(cardOf(sel[0]), sel[0]);
+      label = parts.label;
+      digits = parts.digits ? `…${parts.digits}` : '';
     } else if (sel) {
       label = t('cardsSelected', {n: sel.length});
     }
     const trig = el('div', {class: sel ? 'cselt on' : 'cselt', tabindex: '0',
       'role': 'combobox', 'aria-haspopup': 'listbox',
+      'aria-controls': listId,
       'aria-expanded': open ? 'true' : 'false',
       'aria-label': t('cardFilterAria')});
     if (sel) {
@@ -4938,16 +5062,23 @@
       render();
     };
     trig.onclick = () => {
-      if (open) closeCardMenu();
+      if (state.cardMenu === key) closeCardMenu();
       else openMenu(false);
     };
     trig.onkeydown = (e) => {
-      if (['ArrowDown', 'Enter', ' '].includes(e.key) && !open) {
+      const isOpen = state.cardMenu === key;
+      if (['ArrowDown', 'Enter', ' '].includes(e.key) && !isOpen) {
         e.preventDefault();
         openMenu(true);
-      } else if (e.key === 'Escape' && open) {
+      } else if (e.key === 'ArrowDown' && isOpen) {
         e.preventDefault();
-        cardMenuMemo.refocus = key;
+        const first = wrap.querySelector('.cselopt');
+        if (first) {
+          cardMenuMemo.kbd = true;
+          first.focus();
+        }
+      } else if (e.key === 'Escape' && isOpen) {
+        e.preventDefault();
         closeCardMenu();
       }
     };
@@ -4955,13 +5086,31 @@
     if (!open) {
       if (cardMenuMemo.refocus === key) {
         cardMenuMemo.refocus = '';
-        requestAnimationFrame(() => trig.isConnected && trig.focus());
+        setTimeout(() => trig.isConnected && trig.focus(), 0);
       }
       return wrap;
     }
 
+    // Close automatically when keyboard focus (e.g. Tab) leaves the dropdown,
+    // while ignoring transient blurs from pointer clicks inside the menu.
+    let pointerInMenu = false;
+    wrap.onpointerdown = () => {
+      pointerInMenu = true;
+      setTimeout(() => {
+        pointerInMenu = false;
+      }, 0);
+    };
+    wrap.addEventListener('focusout', () => {
+      setTimeout(() => {
+        if (!wrap.isConnected || state.cardMenu !== key || pointerInMenu) {
+          return;
+        }
+        if (!wrap.contains(panelRoot.activeElement)) closeCardMenu();
+      }, 0);
+    });
+
     const menu = el('div', {class: 'cselmenu'});
-    const list = el('div', {class: 'csellist', 'role': 'listbox',
+    const list = el('div', {class: 'csellist', id: listId, 'role': 'listbox',
       'aria-multiselectable': 'true', 'aria-label': t('cardFilterAria')});
     list.onscroll = () => {
       cardMenuMemo.scroll = list.scrollTop;
@@ -5009,23 +5158,26 @@
               'cardGroupPrimary')}));
         }
         for (const o of group.options) {
-          const only = el('span', {class: 'cselonly', text: t('onlyThisCard')});
-          only.onclick = (e) => {
-            e.stopPropagation();
-            remember(only.parentElement, false);
-            setCardFilter(key, [o.token]);
-          };
           const row = optionRow(o.readFailed ? ' bad' : '', o.selected, [
             cardSwatch(o.token),
             el('span', {class: 'nm', text: o.label}),
-            el('span', {class: 'dg', text: `…${o.digits}`}),
+            o.digits ? el('span', {class: 'dg', text: `…${o.digits}`}) : null,
             o.readFailed ?
               el('span', {class: 'warn', text: `⚠ ${t('cardReadFailedShort')}`}) :
               null,
-            countCell(o.count), only,
+            countCell(o.count),
           ], () => setCardFilter(key, toggleCardFilter(cf, o.token, tokens)));
           row.dataset.pick = o.token;
-          list.append(row);
+          const cardDesc = o.digits ? `${o.label} …${o.digits}` : o.label;
+          const only = el('button', {type: 'button', class: 'cselonly',
+            tabindex: '-1', text: t('onlyThisCard'),
+            'aria-label': t('onlyCardAria', {card: cardDesc})});
+          only.onclick = (e) => {
+            e.stopPropagation();
+            remember(row, cardMenuMemo.kbd);
+            setCardFilter(key, [o.token]);
+          };
+          list.append(el('div', {class: 'cselitem'}, row, only));
         }
       }
       if (!model.groups.length) {
@@ -5034,12 +5186,12 @@
       }
     };
 
-    // Keyboard: ↑/↓ move, Space ticks, Enter = 只看这张 (or 全部卡), Esc closes.
-    // The focused row index lives in cardMenuMemo.focus (kept in sync by each
-    // row's onfocus) so it survives the re-render that every tick triggers.
+    // Keyboard: ↑/↓ move rows, →/← switch to the row's 只看这张 button, Space
+    // ticks, Enter = 只看这张 (or 全部卡), Esc closes and returns to trigger.
     menu.onkeydown = (e) => {
       const all = rows();
       const i = cardMenuMemo.focus;
+      const active = panelRoot.activeElement;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         const next = e.key === 'ArrowDown' ?
@@ -5047,10 +5199,28 @@
         cardMenuMemo.focus = next;
         cardMenuMemo.kbd = true;
         all[next]?.focus();
+      } else if (e.key === 'ArrowRight' && active &&
+          active.classList.contains('cselopt')) {
+        const onlyBtn = active.parentElement?.querySelector('.cselonly');
+        if (onlyBtn) {
+          e.preventDefault();
+          cardMenuMemo.kbd = true;
+          onlyBtn.focus();
+        }
+      } else if (e.key === 'ArrowLeft' && active &&
+          active.classList.contains('cselonly')) {
+        e.preventDefault();
+        cardMenuMemo.kbd = true;
+        all[i]?.focus();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        cardMenuMemo.refocus = key;
         closeCardMenu();
+        trig.focus();
+      } else if (active && active.classList.contains('cselonly') &&
+          (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault();
+        cardMenuMemo.kbd = true;
+        active.click();
       } else if (all[i] && e.target !== search &&
           (e.key === ' ' || e.key === 'Enter')) {
         e.preventDefault();
@@ -5078,14 +5248,16 @@
     menu.append(list);
     wrap.append(menu);
 
-    // Restore scroll + focus once the rebuilt panel is in the DOM.
-    requestAnimationFrame(() => {
+    // Restore scroll + keep focus inside `wrap` across rebuilds so Esc, arrows,
+    // and Tab-out dismissal always work whether opened by mouse or keyboard.
+    setTimeout(() => {
       if (!wrap.isConnected) return;
       list.scrollTop = cardMenuMemo.scroll;
       const target = rows()[cardMenuMemo.focus];
       if (cardMenuMemo.kbd && target) target.focus();
       else if (search && cardMenuMemo.focus < 0) search.focus();
-    });
+      else (target || trig).focus();
+    }, 0);
     return wrap;
   }
 
@@ -6341,6 +6513,8 @@
 
   /** @param {!Element} body Panel body. */
   function selectAllVisible(body) {
+    state.prunedCount = 0;
+    panelRoot?.getElementById('cselnote')?.remove();
     const cf = currentCardFilter('cardFilter');
     for (const group of visibleOffers()) {
       const addable = addableCards(group, cf);
@@ -6353,6 +6527,8 @@
 
   /** @param {!Element} body Panel body. */
   function clearSelection(body) {
+    state.prunedCount = 0;
+    panelRoot?.getElementById('cselnote')?.remove();
     state.selected.clear();
     renderRows(body);
   }
@@ -6366,6 +6542,7 @@
    * @return {!Promise<void>} Resolves when the run finishes.
    */
   async function runSelected(presetTasks) {
+    state.prunedCount = 0;
     const tasks = presetTasks || buildTasks();
     if (tasks.length === 0) return;
     if (presetTasks) return doRun(tasks, true);
@@ -6649,10 +6826,11 @@
   function visibleAddableWide() {
     const q = state.query;
     const cf = currentCardFilter('cardFilter');
+    const multiOn = state.multiOnly && canFilterMulti(state.cards, cf);
     return state.offers.filter((g) => {
       if (addableCards(g, cf).length === 0) return false;
       if (q && !g.name.toLowerCase().includes(q)) return false;
-      if (state.multiOnly && addableCards(g).length < 2) return false;
+      if (multiOn && addableCards(g, cf).length < 2) return false;
       return true;
     });
   }
@@ -6669,21 +6847,30 @@
     };
     const box = el('div', {class: 'wsearch'},
       el('span', {class: 'wsi', text: '⌕'}), search);
-    const multi = el('div',
-      {class: state.multiOnly ? 'wcheckchip on' : 'wcheckchip'});
+    const multiEnabled =
+        canFilterMulti(state.cards, currentCardFilter('cardFilter'));
+    const multiOn = state.multiOnly && multiEnabled;
+    const multi = el('div', {
+      class: `wcheckchip${multiOn ? ' on' : ''}${multiEnabled ? '' : ' off'}`,
+      ...(multiEnabled ? {} : {'aria-disabled': 'true'}),
+    });
     const bx = el('span', {class: 'bx'});
-    if (state.multiOnly) bx.innerHTML = CHECK_SVG;
+    if (multiOn) bx.innerHTML = CHECK_SVG;
     multi.append(bx, document.createTextNode(t('multiAddableOnly')));
-    multi.onclick = () => {
-      state.multiOnly = !state.multiOnly;
-      render();
-    };
+    if (multiEnabled) {
+      multi.onclick = () => {
+        state.multiOnly = !state.multiOnly;
+        render();
+      };
+    }
     const selall = el('div', {class: 'wlink', id: 'wselall'});
     top.append(el('div', {class: 'wctlrow'},
       wideSubPills(), box, multi, selall));
     const {counts, allCount} = addableCardCounts();
     top.append(el('div', {class: 'cselrow'},
       renderCardSelect('cardFilter', counts, allCount)));
+    const pruneNote = renderPruneNotice();
+    if (pruneNote) top.append(pruneNote);
     top.append(el('div', {class: 'wcolh'},
       el('div', {class: 'cw-check'}),
       el('div', {class: 'cw-flex', text: t('colMerchantOffer')}),
@@ -6777,12 +6964,14 @@
     if (state.selected.size > 0) {
       link.textContent = t('clearSelection');
       link.onclick = () => {
+        state.prunedCount = 0;
         state.selected.clear();
         render();
       };
     } else {
       link.textContent = t('selectAllAddable');
       link.onclick = () => {
+        state.prunedCount = 0;
         const cf = currentCardFilter('cardFilter');
         for (const g of visibleAddableWide()) {
           const a = addableCards(g, cf);

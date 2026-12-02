@@ -14,6 +14,8 @@ const {
   cardFilterHas,
   normalizeCardFilter,
   toggleCardFilter,
+  cardOptionParts,
+  canFilterMulti,
   buildCardOptions,
   addableCards,
   pruneSelectedToFilter,
@@ -151,10 +153,35 @@ test('pruneSelectedToFilter drops out-of-scope tokens and empty offers', () => {
     ['O1', new Set(['PLAT', 'GOLD', 'SUPP'])],
     ['O2', new Set(['SUPP'])],
   ]);
-  pruneSelectedToFilter(sel, 'all');
+  assert.equal(pruneSelectedToFilter(sel, 'all'), 0);
   assert.equal(sel.get('O1').size, 3, 'all leaves selection untouched');
 
-  pruneSelectedToFilter(sel, ['PLAT', 'GOLD']);
+  assert.equal(pruneSelectedToFilter(sel, ['PLAT', 'GOLD']), 2);
   assert.deepEqual([...sel.get('O1')], ['PLAT', 'GOLD']);
   assert.equal(sel.has('O2'), false, 'empty offer selection is removed');
+});
+
+test('cardOptionParts falls back family -> shortName -> name -> tail', () => {
+  assert.deepEqual(cardOptionParts({family: 'Platinum', digits: '31004'}, 'T1'),
+    {label: 'Platinum', digits: '31004'});
+  assert.deepEqual(
+    cardOptionParts({family: '', shortName: 'Gold', digits: '2008'}, 'T2'),
+    {label: 'Gold', digits: '2008'});
+  assert.deepEqual(
+    cardOptionParts({family: '', shortName: '', name: 'Amex', digits: '1009'},
+      'T3'),
+    {label: 'Amex', digits: '1009'});
+  // When no name exists (or family already fell back to …digits), digits is ''
+  // so callers never render "…9876 …9876".
+  assert.deepEqual(cardOptionParts({family: '', digits: '9876'}, 'tok9876'),
+    {label: '…9876', digits: ''});
+  assert.deepEqual(cardOptionParts(null, 'tok4321'),
+    {label: '…4321', digits: ''});
+});
+
+test('canFilterMulti disables multi-card filter on 1-card scope', () => {
+  assert.equal(canFilterMulti(CARDS, 'all'), true);
+  assert.equal(canFilterMulti(CARDS, ['PLAT', 'GOLD']), true);
+  assert.equal(canFilterMulti(CARDS, ['PLAT']), false);
+  assert.equal(canFilterMulti([CARDS[0]], 'all'), false, '1-card account');
 });
