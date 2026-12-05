@@ -1,6 +1,5 @@
-Pill-shaped card FILTER chip ("which card am I looking at"). Active = navy fill. Condition filters (只看多卡) use dashed border, separated from card chips by a 1px divider.
+Dashed pill-shaped condition FILTER chip (`只看多卡`) sitting beside `CardSelect` on the addable view. Active = navy text + navy dashed border + faint navy tint (filter/view state, not an action). Per-card selection moved to `CardSelect`.
 ```jsx
-<CardChip label="全部卡" active />
-<CardChip label="⋯31004" art="silver" />
 <CardChip label="只看多卡" dashed />
+<CardChip label="只看多卡" dashed active />
 ```

@@ -194,6 +194,17 @@
       searchOffers: '搜索商家或 offer',
       allCards: '全部卡',
       multiOnly: '只看多卡',
+      // Card dropdown (multi-select card filter)
+      cardFilterAria: '按卡筛选',
+      cardsSelected: '{n} 张卡',
+      cardGroupPrimary: '主卡',
+      cardGroupSupp: '附属卡',
+      onlyThisCard: '只看这张',
+      onlyCardAria: '只看 {card}',
+      searchCards: '搜索卡片或尾号',
+      noMatchingCards: '没有匹配的卡',
+      cardReadFailedShort: '读取失败',
+      prunedSelectionNote: '已按所选卡片收窄，移除了 {n} 次其他卡的待添加',
       selectAllAddable: '全选可加',
       clearSelection: '清空',
       listHeadAddable: '{n} 个可加 OFFER',
@@ -384,6 +395,18 @@
       searchOffers: 'Search merchants or offers',
       allCards: 'All cards',
       multiOnly: 'Eligible on 2+ cards',
+      // Card dropdown (multi-select card filter)
+      cardFilterAria: 'Filter by card',
+      cardsSelected: '{n} cards',
+      cardGroupPrimary: 'Primary',
+      cardGroupSupp: 'Additional',
+      onlyThisCard: 'Only',
+      onlyCardAria: 'Only {card}',
+      searchCards: 'Search cards or digits',
+      noMatchingCards: 'No matching cards',
+      cardReadFailedShort: 'Read failed',
+      prunedSelectionNote:
+        'Narrowed to selected cards ({n} other-card adds removed)',
       selectAllAddable: 'Select all eligible',
       clearSelection: 'Clear',
       listHeadAddable: 'Eligible offers: {n}',
@@ -748,13 +771,16 @@
   }
 
   /**
-   * Cards in a group that can still receive the offer (not already added).
+   * Cards in a group that can still receive the offer (not already added),
+   * optionally narrowed to a card filter.
    * @param {!OfferGroup} group Offer group.
+   * @param {CardFilter=} cardFilter Card filter (`'all'` by default).
    * @return {!Array<{token: string, offerId: string, enrolled: boolean}>} The
    *     addable cards.
    */
-  function addableCards(group) {
-    return group.cards.filter((card) => !card.enrolled);
+  function addableCards(group, cardFilter = 'all') {
+    return group.cards.filter(
+      (card) => !card.enrolled && cardFilterHas(cardFilter, card.token));
   }
 
   /**
@@ -1616,14 +1642,15 @@
 
   /**
    * Computes the benefits header stats from grouped benefits. With `cardFilter`
-   * set to a token the three tiles narrow to that one card: only its own
-   * entries count toward redeemed / this-month-unused, and only its annual fee
-   * feeds the payback percentage (the "single-card" reading behind the card
-   * chips filter).
+   * narrowed to some cards the three tiles read just those cards: only their
+   * own entries count toward redeemed / this-month-unused, and only their
+   * annual fees feed the payback percentage (the reading behind the card
+   * dropdown filter).
    * @param {!Array<!Object>} groups Grouped benefits.
    * @param {!Array<!Object>} cards Snapshot cards (for annual-fee lookup).
    * @param {number=} now Epoch ms treated as "today".
-   * @param {string=} cardFilter `'all'` (every card) or a card token.
+   * @param {CardFilter=} cardFilter `'all'` (every card), a card token, or a
+   *     list of card tokens.
    * @return {{thisMonthUnused: number, redeemedYtd: number,
    *           annualFee: number, paybackPct: number}} Stats.
    */
@@ -1639,21 +1666,22 @@
         thisMonthUnused += amount;
       }
     };
+    const sel = cardFilterTokens(cardFilter);
     for (const g of groups) {
-      if (cardFilter === 'all') {
+      if (!sel) {
         redeemedYtd += g.spent;
         addUnused(g.periodEnd, g.remaining);
         continue;
       }
       for (const e of g.entries || []) {
-        if (e.token !== cardFilter) continue;
+        if (!sel.includes(e.token)) continue;
         redeemedYtd += e.spent;
         addUnused(e.periodEnd || g.periodEnd, Math.max(0, e.target - e.spent));
       }
     }
     const owned = cards
       .filter((c) => (c.relationship || 'BASIC') === 'BASIC')
-      .filter((c) => cardFilter === 'all' || c.token === cardFilter);
+      .filter((c) => cardFilterHas(cardFilter, c.token));
     const annualFee = owned.reduce((s, c) => s + annualFeeFor(c.family), 0);
     const paybackPct =
         annualFee > 0 ? Math.round(redeemedYtd / annualFee * 100) : 0;
@@ -2041,11 +2069,13 @@
   /**
    * Header stats for the added view. `redeemedAmount` is dollars only —
    * points postings are tallied separately and never converted to money.
-   * With `cardFilter` set to a token the three tiles narrow to that one card:
-   * only its own postings count, and pending/expiring count only its offers
-   * that haven't posted (the "single-card" reading behind mock state D).
+   * With `cardFilter` narrowed to some cards the three tiles read just those
+   * cards: only their own postings count, and an offer is pending/expiring
+   * while any selected card hasn't posted (with one card this is the
+   * "single-card" reading behind mock state D).
    * @param {!Array<!Object>} groups Added-offer groups.
-   * @param {string=} cardFilter `'all'` (every card) or a card token.
+   * @param {CardFilter=} cardFilter `'all'` (every card), a card token, or a
+   *     list of card tokens.
    * @return {{redeemedAmount: number, redeemedPoints: number,
    *           pending: number, expiring: number}} Posted cashback dollars,
    *     posted points, offers not yet redeemed, and how many of those
@@ -2058,8 +2088,9 @@
     let expiring = 0;
     const soon = (g) => Number.isFinite(g.daysLeft) && g.daysLeft >= 0 &&
         g.daysLeft <= 7;
+    const sel = cardFilterTokens(cardFilter);
     for (const g of groups) {
-      if (cardFilter === 'all') {
+      if (!sel) {
         redeemedAmount += g.totalRedeemedUsd;
         redeemedPoints += g.totalRedeemedPoints;
         if (!g.fullyRedeemed) {
@@ -2068,12 +2099,14 @@
         }
         continue;
       }
-      const c = g.cards.find((x) => x.token === cardFilter);
-      if (!c) continue;
-      if (c.redeemed) {
+      const picked = g.cards.filter((x) => sel.includes(x.token));
+      if (!picked.length) continue;
+      for (const c of picked) {
+        if (!c.redeemed) continue;
         if (c.redeemed.unit === 'points') redeemedPoints += c.redeemed.amount;
         else redeemedAmount += c.redeemed.amount;
-      } else {
+      }
+      if (picked.some((c) => !c.redeemed)) {
         pending++;
         if (soon(g)) expiring++;
       }
@@ -2371,6 +2404,173 @@
     return [...byKey.values()];
   }
 
+  // ---------------------------------------------------------------------------
+  // Card filter (multi-select): the value behind the Offers / Added / Benefits
+  // card dropdowns. `'all'` means no narrowing; otherwise a list of selected
+  // card tokens. A bare token string (the old single-select shape) is still
+  // accepted everywhere and read as a one-card selection.
+  // ---------------------------------------------------------------------------
+
+  /**
+   * @typedef {string|!Array<string>} CardFilter
+   */
+
+  /**
+   * The selected tokens of a card filter, or null when it does not narrow.
+   * @param {?CardFilter|undefined} cf A card filter.
+   * @return {?Array<string>} Selected tokens, or null for "all cards".
+   */
+  function cardFilterTokens(cf) {
+    if (cf == null || cf === 'all') return null;
+    const list = Array.isArray(cf) ? cf : [cf];
+    return list.length ? list : null;
+  }
+
+  /**
+   * @param {?CardFilter|undefined} cf A card filter.
+   * @param {string} token Card token.
+   * @return {boolean} Whether the card passes the filter.
+   */
+  function cardFilterHas(cf, token) {
+    const sel = cardFilterTokens(cf);
+    return !sel || sel.includes(token);
+  }
+
+  /**
+   * Canonicalizes a card filter against the cards on offer: drops unknown
+   * tokens, orders the rest like `tokens`, and collapses an empty or complete
+   * selection to `'all'` (selecting every card is the same as no filter).
+   * @param {?CardFilter|undefined} cf A card filter.
+   * @param {!Array<string>} tokens Tokens the dropdown offers, in order.
+   * @return {!CardFilter} `'all'` or a non-empty, partial token list.
+   */
+  function normalizeCardFilter(cf, tokens) {
+    const sel = cardFilterTokens(cf);
+    if (!sel) return 'all';
+    const kept = tokens.filter((token) => sel.includes(token));
+    if (!kept.length || kept.length === tokens.length) return 'all';
+    return kept;
+  }
+
+  /**
+   * Ticks or unticks one card. From `'all'` the first tick selects just that
+   * card; unticking the last selected card returns to `'all'`.
+   * @param {?CardFilter|undefined} cf Current card filter.
+   * @param {string} token Card token to toggle.
+   * @param {!Array<string>} tokens Tokens the dropdown offers, in order.
+   * @return {!CardFilter} The new, normalized filter.
+   */
+  function toggleCardFilter(cf, token, tokens) {
+    const sel = cardFilterTokens(cf) || [];
+    const next = sel.includes(token) ?
+      sel.filter((x) => x !== token) : [...sel, token];
+    return normalizeCardFilter(next, tokens);
+  }
+
+  /**
+   * Resolves a card's primary label and trailing digits for the dropdown,
+   * sharing the `family -> shortName -> name -> …tail` fallback chain between
+   * the trigger and the menu rows. `digits` comes back `''` when the label
+   * itself already fell back to `…digits` so callers never render
+   * `…1234 …1234`.
+   * @param {?Object} card CardSnapshot-like object.
+   * @param {string} token Card token fallback.
+   * @return {{label: string, digits: string}} Non-empty label and digits.
+   */
+  function cardOptionParts(card, token) {
+    const tail = String(token).slice(-4);
+    const digits = (card && card.digits) || tail;
+    const raw = (card && (card.family || card.shortName || card.name)) || '';
+    if (!raw || raw === `…${digits}` || raw === `…${tail}`) {
+      return {label: `…${digits}`, digits: ''};
+    }
+    return {label: raw, digits};
+  }
+
+  /**
+   * Whether the "只看多卡" condition filter is meaningful for `cf`: requires at
+   * least two cards in scope (a 1-card scope can never have 2+ addable cards).
+   * @param {!Array<{token: string}>} cards Cards offered by the dropdown.
+   * @param {?CardFilter|undefined} cf Active card filter.
+   * @return {boolean} True when 2+ cards remain in scope.
+   */
+  function canFilterMulti(cards, cf) {
+    const tokens = cards.map((c) => c.token);
+    const sel = cardFilterTokens(normalizeCardFilter(cf, tokens));
+    return (sel ? sel.length : tokens.length) >= 2;
+  }
+
+  /**
+   * Builds the card dropdown's option model: an "all cards" row plus the
+   * cards split into primary and supplementary groups (each kept in snapshot
+   * order), narrowed by a search query over family / digits / name.
+   * @param {!Array<!Object>} cards Cards to offer (CardSnapshot-like).
+   * @param {?CardFilter|undefined} cf Current card filter.
+   * @param {{counts: (!Map<string, number>|undefined),
+   *          allCount: (number|undefined), query: (string|undefined)}=} opts
+   *     Per-card counts shown on the right, the "all" row's count, and the
+   *     search query.
+   * @return {{all: {selected: boolean, count: ?number},
+   *           groups: !Array<{kind: string, options: !Array<{token: string,
+   *             label: string, digits: string, count: ?number,
+   *             selected: boolean, readFailed: boolean}>}>,
+   *           selectedCount: number}} The option model.
+   */
+  function buildCardOptions(cards, cf, opts = {}) {
+    const {counts = new Map(), allCount = null, query = ''} = opts;
+    const sel = cardFilterTokens(normalizeCardFilter(cf,
+      cards.map((c) => c.token)));
+    const q = String(query).trim().toLowerCase();
+    const groups = [{kind: 'primary', options: []},
+      {kind: 'supp', options: []}];
+    for (const card of cards) {
+      const {label, digits} = cardOptionParts(card, card.token);
+      const searchDigits = digits || String(card.token).slice(-4);
+      if (q && !`${label} ${searchDigits} ${card.name || ''}`.toLowerCase()
+        .includes(q)) {
+        continue;
+      }
+      const kind = (card.relationship || 'BASIC') === 'BASIC' ?
+        'primary' : 'supp';
+      groups.find((g) => g.kind === kind).options.push({
+        token: card.token,
+        label,
+        digits,
+        count: counts.has(card.token) ? counts.get(card.token) : null,
+        selected: !!sel && sel.includes(card.token),
+        readFailed: !!card.readFailed,
+      });
+    }
+    return {
+      all: {selected: !sel, count: allCount},
+      groups: groups.filter((g) => g.options.length),
+      selectedCount: sel ? sel.length : 0,
+    };
+  }
+
+  /**
+   * Prunes an offer->card-tokens selection map in place so only tokens that
+   * pass `cf` remain, dropping offer keys whose card set becomes empty. Used
+   * when narrowing `cardFilter` so queued adds never target filtered-out cards.
+   * @param {!Map<string, !Set<string>>} selected Offer key -> card token set.
+   * @param {?CardFilter|undefined} cf Active card filter.
+   * @return {number} How many (offer, card) pairs were removed.
+   */
+  function pruneSelectedToFilter(selected, cf) {
+    if (!cardFilterTokens(cf)) return 0;
+    let dropped = 0;
+    for (const [key, tokens] of selected) {
+      const kept = new Set();
+      for (const tk of tokens) {
+        if (cardFilterHas(cf, tk)) kept.add(tk);
+        else dropped++;
+      }
+      if (kept.size) selected.set(key, kept);
+      else selected.delete(key);
+    }
+    return dropped;
+  }
+
   /** Functions exposed for reuse and unit testing. */
   const api = {
     offerGroupKey,
@@ -2417,6 +2617,14 @@
     daysUntil,
     decodeHtml,
     parseCreditAmount,
+    cardFilterTokens,
+    cardFilterHas,
+    normalizeCardFilter,
+    toggleCardFilter,
+    cardOptionParts,
+    canFilterMulti,
+    buildCardOptions,
+    pruneSelectedToFilter,
     MESSAGES,
     t,
     setLanguage,
@@ -2447,7 +2655,7 @@
    * Shared UI state.
    * @type {{cards: !Array<!CardSnapshot>, offers: !Array<!OfferGroup>,
    *         selected: !Map<string, !Set<string>>, query: string,
-   *         cardFilter: string, multiOnly: boolean,
+   *         cardFilter: !CardFilter, multiOnly: boolean,
    *         lastResults: !Map<string, !EnrollResult>, view: string,
    *         run: ?Object, errorMessage: string}}
    */
@@ -2456,8 +2664,17 @@
     offers: [],
     selected: new Map(),
     query: '',
+    // Card filters ('all' or a list of card tokens) are picked from the card
+    // dropdown; each view keeps its own (cardFilter / addedCardFilter /
+    // benefitCardFilter) so tabs never cross-taint.
     cardFilter: 'all',
     multiOnly: false,
+    // Which card dropdown is open ('' = none, else its filter's state key),
+    // and the text typed in its search box.
+    cardMenu: '',
+    cardMenuQuery: '',
+    // Count of (offer, card) selections dropped when narrowing cardFilter.
+    prunedCount: 0,
     lastResults: new Map(),
     view: 'list',
     run: null,
@@ -2478,7 +2695,7 @@
     // 'card' (per-card groups), or 'category' (per-category sections; the
     // dropdown hides this option when no offer carries a category).
     addedGroupBy: 'expiry',
-    // Single-card filter for the 'added' view (its own chips row). Kept apart
+    // Card filter for the 'added' view (its own card dropdown). Kept apart
     // from the addable view's `cardFilter` so the two tabs never cross-taint.
     addedCardFilter: 'all',
     // Whether the added view's grouping dropdown menu is open.
@@ -2499,7 +2716,7 @@
     benefitsRun: null,
     benefitsReadAt: 0,
     benefitsExpanded: new Set(),
-    // Single-card filter for the Benefits tab (its own chips row), kept apart
+    // Card filter for the Benefits tab (its own card dropdown), kept apart
     // from the offers views' filters so tabs never cross-taint.
     benefitCardFilter: 'all',
     benefitQuery: '',
@@ -3052,7 +3269,8 @@
     .subpills, .subpill, .sr input, .cfil, .grp, .cards, .logo, .cnt .c,
     .go, .lnk.rerun, .info, .banner, .cfdlg, .cf-list, .bactivate, .msg .btn,
     .bgrp, .bstats .c, .buntrack, .buntrack-item, .agrp, .actbtn, .ic.brand,
-    .cfsw, .sw,
+    .cselt, .cselmenu, .cselopt, .cselonly, .cselnote, .cselq input, .cselsw,
+    .sw,
     .expandbox, .trust-b, .cir { corner-shape: var(--se); }
 
     /* ---- header ---- */
@@ -3143,29 +3361,105 @@
     .sr input::placeholder { color: var(--fog); }
     .sr input:focus { border-color: var(--blue); }
 
-    /* ---- card filter chips (+ trailing dashed condition filter) ---- */
-    .cfrow { display: flex; gap: 6px; padding: 12px 16px 0; overflow-x: auto;
-      scrollbar-width: none; -ms-overflow-style: none; }
-    .cfrow::-webkit-scrollbar { display: none; }
+    /* ---- card filter: vertical multi-select dropdown (CardSelect) + the
+       dashed condition filter beside it ---- */
+    .cselrow { display: flex; align-items: center; gap: 8px;
+      padding: 12px 16px 0; }
+    .csel { position: relative; flex: 1; min-width: 0; }
+    .csel.open { z-index: 50; }
+    .cselt { display: flex; align-items: center; gap: 8px; background: #fff;
+      border: 1px solid var(--bd); color: var(--ink2); font-size: var(--fs-body);
+      font-weight: 600; border-radius: var(--r-btn); padding: 7px 11px;
+      cursor: pointer; outline: none; user-select: none;
+      transition: background .15s ease, border-color .15s ease; }
+    .cselt:hover { background: var(--hover-on-white); }
+    .cselt:focus-visible, .csel.open .cselt { border-color: var(--navy); }
+    /* A narrowed filter reads navy (a filter/view state, not an action). */
+    .cselt.on { color: var(--navy); border-color: var(--navy); }
+    .cselt .lbl { flex: 0 1 auto; min-width: 0; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap;
+      font-variant-numeric: tabular-nums; }
+    .cselt .dg { flex: none; margin-left: -4px;
+      font-variant-numeric: tabular-nums; }
+    .cselt .car { font-size: 9px; color: var(--sub); flex: none;
+      margin-left: auto; }
+    /* Stacked card-art swatches for a multi-card selection. */
+    .cselstack { display: flex; flex: none; }
+    .cselstack .cselsw + .cselsw { margin-left: -7px;
+      box-shadow: -1px 0 0 1.5px #fff; }
+    .cselsw { width: 18px; height: 12px; border-radius: 2px; flex: none;
+      overflow: hidden; background: linear-gradient(135deg,#dfe2e6,#b3b9c1);
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
+    .cselsw img { width: 100%; height: 100%; object-fit: cover;
+      display: block; }
+    .cselmenu { position: absolute; top: calc(100% + 4px); left: 0;
+      width: max(100%, 330px); background: #fff; border: 1px solid var(--bd);
+      border-radius: 10px; box-shadow: 0 12px 32px -8px rgba(0,23,90,.25);
+      padding: 5px; }
+    .cselq { padding: 2px 2px 6px; }
+    .cselq input { width: 100%; border: 1px solid var(--bd); font: inherit;
+      font-size: var(--fs-body); border-radius: 7px; padding: 6px 9px;
+      outline: none; color: var(--ink); }
+    .cselq input:focus { border-color: var(--navy); }
+    .csellist { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
+    .cselgh { font-size: var(--fs-caption); font-weight: 600; color: var(--text-3);
+      letter-spacing: .2px; padding: 8px 9px 3px; }
+    .cselitem { position: relative; display: flex; align-items: center; }
+    .cselitem > .cselopt { flex: 1; min-width: 0; }
+    .cselopt { display: flex; align-items: center; gap: 8px; padding: 7px 9px;
+      font-size: var(--fs-body); color: var(--ink2); border-radius: 7px;
+      cursor: pointer; outline: none; transition: background .15s ease; }
+    .cselitem:hover > .cselopt, .cselitem:focus-within > .cselopt,
+    .cselopt:hover, .cselopt:focus-visible { background: var(--panel); }
+    .cselopt.on { color: var(--navy); font-weight: 700; }
+    .cselopt.all { border-bottom: 1px solid var(--line3); border-radius: 7px 7px 0 0;
+      margin-bottom: 2px; }
+    .cselopt.bad { color: var(--fog); }
+    .cselbx { width: 14px; height: 14px; border-radius: 3px; flex: none;
+      border: 1.5px solid var(--faint); display: flex; align-items: center;
+      justify-content: center; color: #fff; font-size: 10px; line-height: 1; }
+    .cselopt.on .cselbx { background: var(--navy); border-color: var(--navy); }
+    .cselopt .nm { flex: 1; min-width: 0; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap; }
+    .cselopt .dg { color: var(--sub); font-weight: 500; flex: none;
+      font-variant-numeric: tabular-nums; }
+    .cselopt .warn { color: var(--amber); font-size: var(--fs-caption);
+      font-weight: 600; flex: none; }
+    .cselopt .ct { color: var(--text-3); font-weight: 500; flex: none;
+      font-variant-numeric: tabular-nums; min-width: 18px; text-align: right; }
+    /* 只看这张: sibling button for valid ARIA; shown on hover / focus / touch. */
+    .cselonly { display: none; position: absolute; right: 7px;
+      background: var(--panel); border: none; border-radius: 5px;
+      padding: 2px 6px; font: inherit; color: var(--amex-blue-text);
+      font-size: var(--fs-caption); font-weight: 600; cursor: pointer; }
+    .cselonly:focus-visible { outline: 1.5px solid var(--amex-blue); }
+    .cselitem:hover .cselonly, .cselitem:focus-within .cselonly { display: block; }
+    .cselitem:hover .ct, .cselitem:focus-within .ct { visibility: hidden; }
+    @media (hover: none) {
+      .cselitem > .cselopt { padding-right: 54px; }
+      .cselonly { display: block; background: transparent; }
+    }
+    .cselempty { padding: 12px 9px; font-size: var(--fs-body); color: var(--fog); }
+    .cselnote { display: flex; align-items: center; gap: 8px;
+      margin: 8px 16px 0; padding: 6px 10px; border-radius: 8px;
+      background: rgba(11,31,78,.05); color: var(--sub);
+      font-size: var(--fs-caption); line-height: 1.4; }
+    .cselnote .sp { flex: 1; }
+    .cselnote .x { border: none; background: none; color: var(--text-3);
+      font: inherit; font-size: 13px; line-height: 1; padding: 0 2px;
+      cursor: pointer; }
     .cfil { display: flex; align-items: center; gap: 6px; background: #fff;
       border: 1px solid var(--bd); color: var(--ink2); font-size: var(--fs-body);
       font-weight: 600; border-radius: var(--r-pill); padding: 6px 12px;
       white-space: nowrap; cursor: pointer; flex: none; }
-    .cfil.on { background: var(--navy); color: #fff; border-color: var(--navy);
-      padding: 6px 13px; }
-    /* 1px divider between card filters (which card) and condition filters. */
-    .cfdiv { width: 1px; background: var(--border-1); flex: none;
-      margin: 4px 1px; }
-    /* Condition filter (只看多卡): dashed border marks it apart from the solid
-       card chips; active reads navy (a filter/view state, not an action). */
+    /* Condition filter (只看多卡): dashed border marks it apart from the card
+       dropdown; active reads navy (a filter/view state, not an action). */
     .cfil.dash { border-style: dashed; border-color: var(--text-disabled);
       color: var(--sub); }
     .cfil.dash.on { color: var(--navy); border-color: var(--navy);
       background: rgba(11,31,78,.06); font-weight: 700; }
+    .cfil.dash.off { opacity: .45; cursor: not-allowed; }
     .cfico { display: flex; flex: none; }
-    .cfsw { width: 16px; height: 11px; border-radius: 2px; flex: none;
-      overflow: hidden; background: linear-gradient(135deg,#dfe2e6,#b3b9c1); }
-    .cfsw img { width: 100%; height: 100%; object-fit: cover; }
 
     /* ---- list header: count + select-all / clear (two states) ---- */
     .lh { display: flex; align-items: center; justify-content: space-between;
@@ -3659,7 +3953,9 @@
     .p[data-density="wide"] .cfdlg { max-width: 460px; }
     .p[data-density="wide"] .cfwrap { flex: 1; }
     .p[data-density="wide"] .ft { padding: 12px 20px; }
-    .p[data-density="wide"] .cfrow { padding: 12px 20px 0; }
+    .p[data-density="wide"] .cselrow { padding: 12px 20px 0; }
+    .p[data-density="wide"] .csel { flex: none; width: 320px; }
+    .p[data-density="wide"] .cselnote { margin: 8px 20px 0; }
 
     /* Pinned top region (pill / search / chips / column header) on the panel bg. */
     .wtop { flex: none; }
@@ -3687,6 +3983,7 @@
     .wcheckchip.on { color: var(--navy); font-weight: 700; }
     .wcheckchip.on .bx { background: var(--navy); border-color: var(--navy);
       color: #fff; }
+    .wcheckchip.off { opacity: .45; cursor: not-allowed; }
 
     /* Column header (pinned) — its width classes are shared with the rows so
        the columns line up. */
@@ -3900,11 +4197,13 @@
    * @return {!Array<!Task>} Tasks to run.
    */
   function buildTasks() {
+    const cf = currentCardFilter('cardFilter');
     const tasks = [];
     for (const [key, tokens] of state.selected) {
       const group = state.offers.find((g) => g.key === key);
       if (!group) continue;
       for (const token of tokens) {
+        if (!cardFilterHas(cf, token)) continue;
         const card = group.cards.find((c) => c.token === token);
         if (card && !card.enrolled) {
           tasks.push({token, offerId: card.offerId, key, name: group.name});
@@ -3917,14 +4216,21 @@
   /** @return {!Array<!OfferGroup>} Offers matching filters + query. */
   function visibleOffers() {
     const q = state.query;
-    return state.offers.filter((g) => {
+    const cf = currentCardFilter('cardFilter');
+    const multiOn = state.multiOnly && canFilterMulti(state.cards, cf);
+    const matches = state.offers.filter((g) => {
       if (q && !g.name.toLowerCase().includes(q)) return false;
-      if (state.cardFilter !== 'all' &&
-          !g.cards.some((c) => c.token === state.cardFilter)) {
-        return false;
-      }
-      if (state.multiOnly && addableCards(g).length < 2) return false;
+      if (!g.cards.some((c) => cardFilterHas(cf, c.token))) return false;
+      if (multiOn && addableCards(g, cf).length < 2) return false;
       return true;
+    });
+    // Unfiltered offers already sink fully-added rows via buildOfferIndex.
+    if (!cardFilterTokens(cf)) return matches;
+    // Sink offers already enrolled on all filtered card(s) to the bottom.
+    return [...matches].sort((a, b) => {
+      const aDone = addableCards(a, cf).length === 0;
+      const bDone = addableCards(b, cf).length === 0;
+      return aDone === bDone ? 0 : (aDone ? 1 : -1);
     });
   }
 
@@ -3934,8 +4240,10 @@
   function renderOfferRow(group) {
     const frag = document.createDocumentFragment();
     const wrap = el('div', {class: 'grp'});
-    const addable = addableCards(group);
-    const addedCount = group.cards.length - addable.length;
+    const cf = currentCardFilter('cardFilter');
+    const cards = group.cards.filter((c) => cardFilterHas(cf, c.token));
+    const addable = addableCards(group, cf);
+    const addedCount = cards.length - addable.length;
     const fullyAdded = addable.length === 0;
 
     const logo = el('div', {class: 'logo'});
@@ -3948,9 +4256,11 @@
       logo.textContent = merchantInitials(group.name);
     }
 
+    const chosenSize = state.selected.get(group.key)?.size || 0;
     const pick = el('input', {type: 'checkbox'});
     pick.disabled = fullyAdded;
-    pick.checked = (state.selected.get(group.key)?.size || 0) > 0;
+    pick.checked = chosenSize > 0;
+    pick.indeterminate = chosenSize > 0 && chosenSize < addable.length;
 
     const main = el('div', {class: 'mn'},
       el('div', {class: 'nm', text: group.name}),
@@ -3964,7 +4274,8 @@
     let badge = null;
     if (fullyAdded) {
       rt.append(el('div', {class: 'done-tag',
-        text: t('addedToAll', {n: group.cards.length})}));
+        text: cards.length === 1 ? t('addedMark') :
+          t('addedToAll', {n: cards.length})}));
     } else {
       badge = el('div', {class: 'bd'});
       if (addedCount) {
@@ -3982,12 +4293,13 @@
     const exp = expiryLabel(group);
     if (exp) rt.append(el('div', {class: 'ex', text: exp}));
 
-    const runStates = group.cards
+    const runStates = cards
       .map((c) => state.lastResults.get(`${group.key}|${c.token}`))
       .filter(Boolean).map((res) => res.state);
     if (runStates.length) rt.prepend(renderRunBadge(runStates));
 
     pick.onchange = () => {
+      pick.indeterminate = false;
       if (pick.checked) {
         state.selected.set(group.key, new Set(addable.map((c) => c.token)));
       } else {
@@ -4048,8 +4360,11 @@
   function renderCardBox(box, group, pick) {
     box.textContent = '';
     box.append(el('div', {class: 'lb', text: t('chooseCards')}));
+    const cf = currentCardFilter('cardFilter');
+    const cards = group.cards.filter((c) => cardFilterHas(cf, c.token));
+    const addableLen = addableCards(group, cf).length;
     const chosen = state.selected.get(group.key) || new Set();
-    for (const card of group.cards) {
+    for (const card of cards) {
       const result = state.lastResults.get(`${group.key}|${card.token}`);
       const cb = el('input', {type: 'checkbox'});
       cb.checked = chosen.has(card.token);
@@ -4074,7 +4389,9 @@
         if (cb.checked) set.add(card.token); else set.delete(card.token);
         if (set.size) state.selected.set(group.key, set);
         else state.selected.delete(group.key);
-        pick.checked = (state.selected.get(group.key)?.size || 0) > 0;
+        const size = state.selected.get(group.key)?.size || 0;
+        pick.checked = size > 0;
+        pick.indeterminate = size > 0 && size < addableLen;
         refreshFooter();
       };
       box.append(label);
@@ -4326,6 +4643,17 @@
         confirm: renderConfirmView, language: renderLanguageView};
       (views[state.view] || renderListView)(shell);
     }
+    // Click-outside scrim for an open card dropdown (same relationship as the
+    // grouping dropdown's: the open .csel lifts above it via z-index). A menu
+    // whose view is gone (tab / sub-view switch) just resets.
+    if (state.cardMenu) {
+      if (shell.querySelector('.csel.open')) {
+        shell.append(el('div', {class: 'ddscrim', onclick: closeCardMenu}));
+      } else {
+        state.cardMenu = '';
+        state.cardMenuQuery = '';
+      }
+    }
     const newScroller = shell.querySelector('.body, .wscroll');
     if (newScroller && keepScroll) newScroller.scrollTop = keepScroll;
     // Keep the collapsed launcher in sync with a background run (e.g. the user
@@ -4432,45 +4760,30 @@
     };
     body.append(el('div', {class: 'sr'}, search));
 
-    // Card filter chips: navy "all" pill + one swatch chip per card.
-    const cfrow = el('div', {class: 'cfrow'});
-    const addChip = (key, label, swToken) => {
-      const chip = el('div',
-        {class: state.cardFilter === key ? 'cfil on' : 'cfil'});
-      if (swToken != null) {
-        const sw = el('span', {class: 'cfsw'});
-        const cd = cardOf(swToken);
-        if (cd?.art) sw.append(el('img', {src: cd.art, alt: ''}));
-        else sw.style.background = swatchStyle(swToken);
-        chip.append(sw);
-      }
-      chip.append(document.createTextNode(label));
-      chip.onclick = () => {
-        state.cardFilter = key;
-        render();
-      };
-      cfrow.append(chip);
-    };
-    addChip('all', t('allCards'));
-    for (const card of state.cards) {
-      const digits = cardDisplayDigits(cardRaw(card)) ||
-          String(card.token).slice(-4);
-      addChip(card.token, `…${digits}`, card.token);
-    }
-    // Condition filter "只看多卡": a dashed chip after a 1px divider, set apart
-    // from the solid card-filter chips (which card vs. a filter condition).
-    cfrow.append(el('div', {class: 'cfdiv'}));
-    const multiChip = el('div',
-      {class: state.multiOnly ? 'cfil dash on' : 'cfil dash'});
+    // Card filter: the multi-select card dropdown, with the condition filter
+    // 只看多卡 beside it as a dashed chip (disabled when only 1 card is in
+    // scope, since 2+ addable cards is impossible then).
+    const {counts, allCount} = addableCardCounts();
+    const multiEnabled =
+        canFilterMulti(state.cards, currentCardFilter('cardFilter'));
+    const multiOn = state.multiOnly && multiEnabled;
+    const multiChip = el('div', {
+      class: `cfil dash${multiOn ? ' on' : ''}${multiEnabled ? '' : ' off'}`,
+      ...(multiEnabled ? {} : {'aria-disabled': 'true'}),
+    });
     const mico = el('span', {class: 'cfico'});
     mico.innerHTML = MULTICARD_SVG;
     multiChip.append(mico, document.createTextNode(t('multiOnly')));
-    multiChip.onclick = () => {
-      state.multiOnly = !state.multiOnly;
-      render();
-    };
-    cfrow.append(multiChip);
-    body.append(cfrow);
+    if (multiEnabled) {
+      multiChip.onclick = () => {
+        state.multiOnly = !state.multiOnly;
+        render();
+      };
+    }
+    body.append(el('div', {class: 'cselrow'},
+      renderCardSelect('cardFilter', counts, allCount), multiChip));
+    const pruneNote = renderPruneNotice();
+    if (pruneNote) body.append(pruneNote);
 
     // List header: addable count + 全选可加 when nothing is selected; flips to
     // 已选 N 个 + 清空 once a selection exists. refreshListHead keeps it live.
@@ -4555,6 +4868,8 @@
       el('span', {class: 'adcar', text: open ? '▴' : '▾'}));
     trig.onclick = () => {
       state.addedMenuOpen = !open;
+      state.cardMenu = '';
+      state.cardMenuQuery = '';
       render();
     };
     wrap.append(trig);
@@ -4577,6 +4892,438 @@
       wrap.append(menu);
     }
     return wrap;
+  }
+
+  // ---- CardSelect: the vertical multi-select card dropdown -----------------
+  // One component behind the 可加 / 已加 / Benefits card filters (sidebar and
+  // wide). It replaces the old horizontally scrolling chip row, which hid
+  // cards past the fold on accounts with many cards and was single-select.
+
+  /** Card count from which the dropdown shows its own search box. */
+  const CARD_SEARCH_MIN = 6;
+
+  /**
+   * Menu state carried across full re-renders. Ticking a card re-renders the
+   * panel (so lists, stats and counts follow the filter); this keeps the open
+   * menu's scroll and keyboard focus where the user left them.
+   * `focus` indexes the menu's option rows; `kbd` records whether the last
+   * interaction was the keyboard (focus is only restored then); `refocus`
+   * names a filter key whose trigger should take focus after closing.
+   */
+  const cardMenuMemo = {focus: -1, scroll: 0, kbd: false, refocus: ''};
+
+  /**
+   * The cards a card-filter key offers: every card for the offers views, and
+   * only cards that actually carry a benefit for the Benefits tab.
+   * @param {string} key State key of the filter.
+   * @return {!Array<!CardSnapshot>} Cards, in snapshot order.
+   */
+  function cardFilterCards(key) {
+    if (key !== 'benefitCardFilter') return state.cards;
+    const tokens = new Set();
+    for (const g of state.benefits) {
+      for (const e of g.entries) tokens.add(e.token);
+    }
+    return state.cards.filter((c) => tokens.has(c.token));
+  }
+
+  /**
+   * A filter key's value normalized against its current cards (tokens from
+   * before a refresh drop out; a complete selection reads as `'all'`).
+   * @param {string} key State key of the filter.
+   * @return {!CardFilter} The normalized filter.
+   */
+  function currentCardFilter(key) {
+    return normalizeCardFilter(state[key],
+      cardFilterCards(key).map((c) => c.token));
+  }
+
+  /**
+   * Stores a new filter value and re-renders (the menu stays open).
+   * @param {string} key State key of the filter.
+   * @param {?CardFilter} value New value.
+   */
+  function setCardFilter(key, value) {
+    state[key] = normalizeCardFilter(value,
+      cardFilterCards(key).map((c) => c.token));
+    if (key === 'cardFilter') {
+      if (!canFilterMulti(state.cards, state.cardFilter)) {
+        state.multiOnly = false;
+      }
+      state.prunedCount =
+          pruneSelectedToFilter(state.selected, state.cardFilter);
+    }
+    render();
+  }
+
+  /**
+   * Dismisses any open card dropdown in place (without rebuilding the panel,
+   * so focus transitions from Tab or outside clicks stay intact).
+   */
+  function closeCardMenu() {
+    state.cardMenu = '';
+    state.cardMenuQuery = '';
+    if (!panelRoot) return;
+    for (const openEl of panelRoot.querySelectorAll('.csel.open')) {
+      openEl.classList.remove('open');
+      const trig = openEl.querySelector('.cselt');
+      if (trig) {
+        trig.setAttribute('aria-expanded', 'false');
+        const car = trig.querySelector('.car');
+        if (car) car.textContent = '▾';
+      }
+      openEl.querySelector('.cselmenu')?.remove();
+    }
+    panelRoot.querySelector('.ddscrim')?.remove();
+  }
+
+  /**
+   * Subtle dismissible note shown when narrowing `cardFilter` dropped queued
+   * selections on filtered-out cards.
+   * @return {?Element} Notice element, or null when nothing was pruned.
+   */
+  function renderPruneNotice() {
+    if (!state.prunedCount) return null;
+    const note = el('div', {class: 'cselnote', id: 'cselnote',
+      'role': 'status'});
+    const close = el('button', {type: 'button', class: 'x', text: '×',
+      'aria-label': t('close')});
+    close.onclick = () => {
+      state.prunedCount = 0;
+      note.remove();
+    };
+    note.append(
+      el('span', {class: 'sp',
+        text: t('prunedSelectionNote', {n: state.prunedCount})}),
+      close);
+    return note;
+  }
+
+  /**
+   * @param {string} token Card token.
+   * @return {!Element} The card-art swatch (gradient fallback).
+   */
+  function cardSwatch(token) {
+    const sw = el('span', {class: 'cselsw'});
+    const cd = cardOf(token);
+    if (cd?.art) sw.append(el('img', {src: cd.art, alt: ''}));
+    else sw.style.background = swatchStyle(token);
+    return sw;
+  }
+
+  /**
+   * The card dropdown bound to one filter key. The trigger reads 全部卡, the
+   * one selected card, or 「N 张卡」 with stacked card art; the menu lists
+   * 全部卡 then the cards grouped primary / supplementary, each a checkbox
+   * row with a per-view count and a sibling 只看这张 button. Ticks apply live;
+   * closing (click-outside scrim, Esc, or Tab out) updates in place.
+   * @param {string} key State key: 'cardFilter', 'addedCardFilter' or
+   *     'benefitCardFilter'.
+   * @param {!Map<string, number>=} counts Per-card count shown on the right.
+   * @param {?number=} allCount Count shown on the 全部卡 row.
+   * @return {!Element} The dropdown.
+   */
+  function renderCardSelect(key, counts = new Map(), allCount = null) {
+    const cards = cardFilterCards(key);
+    const tokens = cards.map((c) => c.token);
+    const cf = currentCardFilter(key);
+    const sel = cardFilterTokens(cf);
+    const open = state.cardMenu === key;
+    const listId = `csellist-${key}`;
+    const wrap = el('div', {class: open ? 'csel open' : 'csel'});
+
+    let label = t('allCards');
+    let digits = '';
+    if (sel && sel.length === 1) {
+      const parts = cardOptionParts(cardOf(sel[0]), sel[0]);
+      label = parts.label;
+      digits = parts.digits ? `…${parts.digits}` : '';
+    } else if (sel) {
+      label = t('cardsSelected', {n: sel.length});
+    }
+    const trig = el('div', {class: sel ? 'cselt on' : 'cselt', tabindex: '0',
+      'role': 'combobox', 'aria-haspopup': 'listbox',
+      'aria-controls': listId,
+      'aria-expanded': open ? 'true' : 'false',
+      'aria-label': t('cardFilterAria')});
+    if (sel) {
+      const stack = el('span', {class: 'cselstack'});
+      for (const token of sel.slice(0, 3)) stack.append(cardSwatch(token));
+      trig.append(stack);
+    }
+    trig.append(el('span', {class: 'lbl', text: label}));
+    if (digits) trig.append(el('span', {class: 'dg', text: digits}));
+    trig.append(el('span', {class: 'car', text: open ? '▴' : '▾'}));
+    const openMenu = (kbd) => {
+      state.addedMenuOpen = false;
+      state.cardMenu = key;
+      state.cardMenuQuery = '';
+      Object.assign(cardMenuMemo, {focus: kbd ? 0 : -1, scroll: 0, kbd});
+      render();
+    };
+    trig.onclick = () => {
+      if (state.cardMenu === key) closeCardMenu();
+      else openMenu(false);
+    };
+    trig.onkeydown = (e) => {
+      const isOpen = state.cardMenu === key;
+      if (['ArrowDown', 'Enter', ' '].includes(e.key) && !isOpen) {
+        e.preventDefault();
+        openMenu(true);
+      } else if (e.key === 'ArrowDown' && isOpen) {
+        e.preventDefault();
+        const first = wrap.querySelector('.cselopt');
+        if (first) {
+          cardMenuMemo.kbd = true;
+          first.focus();
+        }
+      } else if (e.key === 'Escape' && isOpen) {
+        e.preventDefault();
+        closeCardMenu();
+      }
+    };
+    wrap.append(trig);
+    if (!open) {
+      if (cardMenuMemo.refocus === key) {
+        cardMenuMemo.refocus = '';
+        setTimeout(() => trig.isConnected && trig.focus(), 0);
+      }
+      return wrap;
+    }
+
+    // Close automatically when keyboard focus (e.g. Tab) leaves the dropdown,
+    // while ignoring transient blurs from pointer clicks inside the menu.
+    let pointerInMenu = false;
+    wrap.onpointerdown = () => {
+      pointerInMenu = true;
+      setTimeout(() => {
+        pointerInMenu = false;
+      }, 0);
+    };
+    wrap.addEventListener('focusout', () => {
+      setTimeout(() => {
+        if (!wrap.isConnected || state.cardMenu !== key || pointerInMenu) {
+          return;
+        }
+        if (!wrap.contains(panelRoot.activeElement)) closeCardMenu();
+      }, 0);
+    });
+
+    const menu = el('div', {class: 'cselmenu'});
+    const list = el('div', {class: 'csellist', id: listId, 'role': 'listbox',
+      'aria-multiselectable': 'true', 'aria-label': t('cardFilterAria')});
+    list.onscroll = () => {
+      cardMenuMemo.scroll = list.scrollTop;
+    };
+    const rows = () => [...list.querySelectorAll('.cselopt')];
+    const remember = (row, kbd) => {
+      cardMenuMemo.focus = rows().indexOf(row);
+      cardMenuMemo.kbd = kbd;
+    };
+    const optionRow = (cls, selected, children, onPick) => {
+      const row = el('div', {class: `cselopt${cls}${selected ? ' on' : ''}`,
+        'role': 'option', 'tabindex': '-1',
+        'aria-selected': selected ? 'true' : 'false'});
+      row.append(el('span', {class: 'cselbx', text: selected ? '✓' : ''}),
+        ...children.filter(Boolean));
+      row.onclick = () => {
+        remember(row, false);
+        onPick();
+      };
+      row.onfocus = () => {
+        cardMenuMemo.focus = rows().indexOf(row);
+      };
+      return row;
+    };
+    const countCell = (n) =>
+      el('span', {class: 'ct', text: n == null ? '' : String(n)});
+    const hasSupp = cards.some((c) => (c.relationship || 'BASIC') !== 'BASIC');
+
+    const fill = () => {
+      list.textContent = '';
+      const model = buildCardOptions(cards, cf,
+        {counts, allCount, query: state.cardMenuQuery});
+      if (!state.cardMenuQuery) {
+        const all = optionRow(' all', model.all.selected,
+          [el('span', {class: 'nm', text: t('allCards')}),
+            countCell(model.all.count)],
+          () => setCardFilter(key, 'all'));
+        all.dataset.pick = 'all';
+        list.append(all);
+      }
+      for (const group of model.groups) {
+        if (hasSupp) {
+          list.append(el('div', {class: 'cselgh', 'role': 'presentation',
+            text: t(group.kind === 'supp' ? 'cardGroupSupp' :
+              'cardGroupPrimary')}));
+        }
+        for (const o of group.options) {
+          const row = optionRow(o.readFailed ? ' bad' : '', o.selected, [
+            cardSwatch(o.token),
+            el('span', {class: 'nm', text: o.label}),
+            o.digits ? el('span', {class: 'dg', text: `…${o.digits}`}) : null,
+            o.readFailed ?
+              el('span', {class: 'warn', text: `⚠ ${t('cardReadFailedShort')}`}) :
+              null,
+            countCell(o.count),
+          ], () => setCardFilter(key, toggleCardFilter(cf, o.token, tokens)));
+          row.dataset.pick = o.token;
+          const cardDesc = o.digits ? `${o.label} …${o.digits}` : o.label;
+          const only = el('button', {type: 'button', class: 'cselonly',
+            tabindex: '-1', text: t('onlyThisCard'),
+            'aria-label': t('onlyCardAria', {card: cardDesc})});
+          only.onclick = (e) => {
+            e.stopPropagation();
+            remember(row, cardMenuMemo.kbd);
+            setCardFilter(key, [o.token]);
+          };
+          list.append(el('div', {class: 'cselitem'}, row, only));
+        }
+      }
+      if (!model.groups.length) {
+        list.append(el('div',
+          {class: 'cselempty', text: t('noMatchingCards')}));
+      }
+    };
+
+    // Keyboard: ↑/↓ move rows, →/← switch to the row's 只看这张 button, Space
+    // ticks, Enter = 只看这张 (or 全部卡), Esc closes and returns to trigger.
+    menu.onkeydown = (e) => {
+      const all = rows();
+      const i = cardMenuMemo.focus;
+      const active = panelRoot.activeElement;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const next = e.key === 'ArrowDown' ?
+          Math.min(all.length - 1, i + 1) : Math.max(0, i - 1);
+        cardMenuMemo.focus = next;
+        cardMenuMemo.kbd = true;
+        all[next]?.focus();
+      } else if (e.key === 'ArrowRight' && active &&
+          active.classList.contains('cselopt')) {
+        const onlyBtn = active.parentElement?.querySelector('.cselonly');
+        if (onlyBtn) {
+          e.preventDefault();
+          cardMenuMemo.kbd = true;
+          onlyBtn.focus();
+        }
+      } else if (e.key === 'ArrowLeft' && active &&
+          active.classList.contains('cselonly')) {
+        e.preventDefault();
+        cardMenuMemo.kbd = true;
+        all[i]?.focus();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeCardMenu();
+        trig.focus();
+      } else if (active && active.classList.contains('cselonly') &&
+          (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault();
+        cardMenuMemo.kbd = true;
+        active.click();
+      } else if (all[i] && e.target !== search &&
+          (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault();
+        cardMenuMemo.kbd = true;
+        const pick = all[i].dataset.pick;
+        if (pick === 'all') setCardFilter(key, 'all');
+        else if (e.key === 'Enter') setCardFilter(key, [pick]);
+        else setCardFilter(key, toggleCardFilter(cf, pick, tokens));
+      }
+    };
+
+    let search = null;
+    if (cards.length >= CARD_SEARCH_MIN) {
+      search = el('input', {type: 'search', value: state.cardMenuQuery,
+        placeholder: t('searchCards'), 'aria-label': t('searchCards')});
+      search.oninput = (e) => {
+        state.cardMenuQuery = e.target.value;
+        cardMenuMemo.scroll = 0;
+        cardMenuMemo.focus = -1;
+        fill();
+      };
+      menu.append(el('div', {class: 'cselq'}, search));
+    }
+    fill();
+    menu.append(list);
+    wrap.append(menu);
+
+    // Restore scroll + keep focus inside `wrap` across rebuilds so Esc, arrows,
+    // and Tab-out dismissal always work whether opened by mouse or keyboard.
+    setTimeout(() => {
+      if (!wrap.isConnected) return;
+      list.scrollTop = cardMenuMemo.scroll;
+      const target = rows()[cardMenuMemo.focus];
+      if (cardMenuMemo.kbd && target) target.focus();
+      else if (search && cardMenuMemo.focus < 0) search.focus();
+      else (target || trig).focus();
+    }, 0);
+    return wrap;
+  }
+
+  /**
+   * Adds one to `counts` for each token.
+   * @param {!Map<string, number>} counts Running counts by card token.
+   * @param {!Iterable<{token: string}>} cards Cards to count.
+   */
+  function bumpCardCounts(counts, cards) {
+    for (const c of cards) counts.set(c.token, (counts.get(c.token) || 0) + 1);
+  }
+
+  /**
+   * Per-card addable-offer counts for the 可加 card dropdown.
+   * @return {{counts: !Map<string, number>, allCount: number}} Counts.
+   */
+  function addableCardCounts() {
+    const counts = new Map();
+    let allCount = 0;
+    for (const g of state.offers) {
+      const addable = addableCards(g);
+      if (addable.length) allCount++;
+      bumpCardCounts(counts, addable);
+    }
+    return {counts, allCount};
+  }
+
+  /**
+   * @param {!Array<!Object>} groups Added-offer groups across all cards.
+   * @return {!Map<string, number>} Added offers per card token.
+   */
+  function addedCardCounts(groups) {
+    const counts = new Map();
+    for (const g of groups) bumpCardCounts(counts, g.cards);
+    return counts;
+  }
+
+  /**
+   * The added-offer groups narrowed to the 已加 card filter: the index is
+   * rebuilt from just the selected cards, so every per-group aggregate (x/y
+   * posted, totals, fully-redeemed) reads over the selection only.
+   * @param {!Map<string, !Array<!Object>>} byToken Redeemed records by card.
+   * @return {!Array<!Object>} Narrowed groups.
+   */
+  function narrowedAddedGroups(byToken) {
+    const sel = cardFilterTokens(currentCardFilter('addedCardFilter'));
+    const cards = sel ?
+      state.cards.filter((c) => sel.includes(c.token)) : state.cards;
+    return buildAddedIndex(cards, byToken);
+  }
+
+  /**
+   * The benefit groups narrowed to the Benefits card filter: each group keeps
+   * only the selected cards' entries and is re-finalized so its totals read
+   * over the selection.
+   * @param {!Array<!Object>} groups Benefit groups (already query-filtered).
+   * @return {!Array<!Object>} Narrowed groups.
+   */
+  function narrowBenefitGroups(groups) {
+    const sel = cardFilterTokens(currentCardFilter('benefitCardFilter'));
+    if (!sel) return groups;
+    const now = Date.now();
+    return groups
+      .filter((g) => g.entries.some((e) => sel.includes(e.token)))
+      .map((g) => finalizeBenefitGroup(
+        {...g, entries: g.entries.filter((e) => sel.includes(e.token))}, now));
   }
 
   /**
@@ -4614,12 +5361,12 @@
     };
     body.append(el('div', {class: 'sr'}, search));
 
-    // Card filter chips — the added view's own filter (state.addedCardFilter),
+    // Card dropdown — the added view's own filter (state.addedCardFilter),
     // no dashed "只看多卡" chip (that one is addable-only).
-    body.append(renderAddedCardChips());
-
     const groups = buildAddedIndex(state.cards, r.byToken);
-    const s = addedStats(groups, state.addedCardFilter);
+    body.append(renderAddedCardSelect(groups));
+
+    const s = addedStats(groups, currentCardFilter('addedCardFilter'));
     body.append(counters([
       {n: fmtMoney(s.redeemedAmount), l: t('statRedeemed'), c: 'g'},
       {n: s.pending, l: t('statPending'), c: 'navy'},
@@ -4630,40 +5377,22 @@
   }
 
   /**
-   * The added view's card-filter chip row: navy "all" pill + one swatch chip
-   * per card, bound to state.addedCardFilter. No condition chips — selecting a
-   * single card narrows the stats and single-cards the row status.
-   * @return {!Element} The chip row.
+   * The added view's card dropdown row, bound to state.addedCardFilter. No
+   * condition filter — narrowing to one card single-cards the row status;
+   * several cards narrow the stats and per-row breakdowns to the selection.
+   * @param {!Array<!Object>} groups Added-offer groups across all cards (for
+   *     the per-card counts).
+   * @return {!Element} The dropdown row.
    */
-  function renderAddedCardChips() {
-    const row = el('div', {class: 'cfrow'});
-    const add = (key, label, swToken) => {
-      const chip = el('div',
-        {class: state.addedCardFilter === key ? 'cfil on' : 'cfil'});
-      if (swToken != null) {
-        const sw = el('span', {class: 'cfsw'});
-        const cd = cardOf(swToken);
-        if (cd?.art) sw.append(el('img', {src: cd.art, alt: ''}));
-        else sw.style.background = swatchStyle(swToken);
-        chip.append(sw);
-      }
-      chip.append(document.createTextNode(label));
-      chip.onclick = () => {
-        state.addedCardFilter = key;
-        state.addedMenuOpen = false;
-        render();
-      };
-      row.append(chip);
-    };
-    add('all', t('allCards'));
-    for (const card of state.cards) add(card.token, `…${card.digits}`,
-      card.token);
-    return row;
+  function renderAddedCardSelect(groups) {
+    return el('div', {class: 'cselrow'},
+      renderCardSelect('addedCardFilter', addedCardCounts(groups),
+        groups.length));
   }
 
   /**
    * (Re)draws just the added-offer rows (so typing in search keeps focus),
-   * dispatching on the effective grouping mode and the single-card filter.
+   * dispatching on the effective grouping mode and the card filter.
    * @param {!Element} body Panel body (contains #addedlist).
    */
   function renderAddedRows(body) {
@@ -4671,26 +5400,22 @@
     if (!list) return;
     list.textContent = '';
     const q = state.query;
-    const cf = state.addedCardFilter;
-    const single = cf !== 'all';
+    const sel = cardFilterTokens(currentCardFilter('addedCardFilter'));
+    // Exactly one card selected → the single-card reading (status words).
+    const cf = sel && sel.length === 1 ? sel[0] : 'all';
     const empty = () => list.append(el('div', {class: 'msg',
       style: 'padding:24px'}, el('div', {class: 'note',
       text: q ? t('noMatchingOffers') : t('noAddedOffers')})));
 
+    // The grouping mode follows the full index (like the dropdown does); the
+    // rows read the index narrowed to the selected cards.
     const all = buildAddedIndex(state.cards, state.redeemed.byToken);
     const mode = effectiveAddedMode(all.some((g) => g.category));
-    // Apply the merchant search and the single-card filter to the groups.
-    let groups = all.filter((g) =>
-      (!q || g.name.toLowerCase().includes(q)) &&
-      (!single || g.cards.some((c) => c.token === cf)));
+    const groups = narrowedAddedGroups(state.redeemed.byToken).filter((g) =>
+      !q || g.name.toLowerCase().includes(q));
     if (!groups.length) return empty();
 
     if (mode === 'card') {
-      // A single-card 按卡 view collapses to just that card's group.
-      if (single) {
-        groups = groups.map((g) =>
-          ({...g, cards: g.cards.filter((c) => c.token === cf)}));
-      }
       for (const cardGroup of groupAddedBy(groups, 'card')) {
         list.append(renderAddedCardGroup(cardGroup));
       }
@@ -5083,8 +5808,9 @@
       lh.append(label, action);
       return;
     }
+    const cf = currentCardFilter('cardFilter');
     const addable =
-        visibleOffers().filter((g) => addableCards(g).length > 0).length;
+        visibleOffers().filter((g) => addableCards(g, cf).length > 0).length;
     label.textContent = t('listHeadAddable', {n: addable});
     lh.append(label);
     if (addable > 0) {
@@ -5212,10 +5938,10 @@
     };
     body.append(el('div', {class: 'sr'}, search));
 
-    // Card-filter chips (same component as the offers tabs) sit above the
-    // stats, per 13a; selecting a single card narrows both the stats and list.
-    const chips = renderBenefitCardChips();
-    if (chips) body.append(chips);
+    // Card dropdown (same component as the offers tabs) sits above the stats,
+    // per 13a; narrowing to some cards narrows both the stats and list.
+    const cardSelect = renderBenefitCardSelect();
+    if (cardSelect) body.append(cardSelect);
 
     body.append(renderBenefitStats());
 
@@ -5225,47 +5951,29 @@
   }
 
   /**
-   * The Benefits tab's card-filter chip row: navy "all" pill + one swatch chip
-   * per card that actually carries a benefit, bound to state.benefitCardFilter.
-   * No dashed "只看多卡" chip (that one is addable-only). Returns null when
-   * there is at most one card (a lone "全部卡" chip would be pointless).
-   * @return {?Element} The chip row, or null.
+   * The Benefits tab's card dropdown row, offering only cards that actually
+   * carry a benefit, bound to state.benefitCardFilter. No dashed "只看多卡"
+   * chip (that one is addable-only). Returns null when there is at most one
+   * such card (a dropdown with a lone card would be pointless).
+   * @return {?Element} The dropdown row, or null.
    */
-  function renderBenefitCardChips() {
-    const tokens = new Set();
+  function renderBenefitCardSelect() {
+    if (cardFilterCards('benefitCardFilter').length <= 1) return null;
+    const counts = new Map();
     for (const g of state.benefits) {
-      for (const e of g.entries) tokens.add(e.token);
-    }
-    const cards = state.cards.filter((c) => tokens.has(c.token));
-    if (cards.length <= 1) return null;
-    const row = el('div', {class: 'cfrow'});
-    const add = (key, label, swToken) => {
-      const chip = el('div',
-        {class: state.benefitCardFilter === key ? 'cfil on' : 'cfil'});
-      if (swToken != null) {
-        const sw = el('span', {class: 'cfsw'});
-        const cd = cardOf(swToken);
-        if (cd?.art) sw.append(el('img', {src: cd.art, alt: ''}));
-        else sw.style.background = swatchStyle(swToken);
-        chip.append(sw);
+      for (const token of new Set(g.entries.map((e) => e.token))) {
+        counts.set(token, (counts.get(token) || 0) + 1);
       }
-      chip.append(document.createTextNode(label));
-      chip.onclick = () => {
-        state.benefitCardFilter = key;
-        render();
-      };
-      row.append(chip);
-    };
-    add('all', t('allCards'));
-    for (const card of cards) add(card.token, `…${card.digits}`, card.token);
-    return row;
+    }
+    return el('div', {class: 'cselrow'},
+      renderCardSelect('benefitCardFilter', counts, state.benefits.length));
   }
 
   /**
    * Renders the grouped benefit list into `#bbody` (without touching the search
-   * box / chips / stats), so typing in search keeps focus. Groups by reset
-   * cadence with a header per period, then the de-emphasized "无法自动追踪"
-   * footer.
+   * box / card dropdown / stats), so typing in search keeps focus. Groups by
+   * reset cadence with a header per period, then the de-emphasized
+   * "无法自动追踪" footer.
    * @param {!Element} body The benefits body element.
    */
   function renderBenefitBody(body) {
@@ -5273,18 +5981,11 @@
     if (!bbody) return;
     bbody.textContent = '';
     const q = state.benefitQuery.trim().toLowerCase();
-    const cf = state.benefitCardFilter;
-    const single = cf !== 'all';
-    let groups = state.benefits.filter((g) => matchesBenefitQuery(g, q));
-    // A single-card filter narrows each group to just that card's entry and
-    // recomputes its totals (so the row reads as that one card).
-    if (single) {
-      const now = Date.now();
-      groups = groups
-        .filter((g) => g.entries.some((e) => e.token === cf))
-        .map((g) => finalizeBenefitGroup(
-          {...g, entries: g.entries.filter((e) => e.token === cf)}, now));
-    }
+    const cf = currentCardFilter('benefitCardFilter');
+    // A card filter narrows each group to the selected cards' entries and
+    // recomputes its totals (so the row reads as just those cards).
+    const groups = narrowBenefitGroups(
+      state.benefits.filter((g) => matchesBenefitQuery(g, q)));
     const sections = buildBenefitPeriodGroups(groups);
     for (const pg of sections) {
       bbody.append(renderBenefitPeriodHeader(pg));
@@ -5300,7 +6001,7 @@
         el('div', {class: 'note', text})));
     }
     const untrack = state.benefitsUntrackable.filter((u) =>
-      (!single || u.token === cf) && (!q || u.name.toLowerCase().includes(q)));
+      cardFilterHas(cf, u.token) && (!q || u.name.toLowerCase().includes(q)));
     if (untrack.length) bbody.append(renderBenefitUntrackable(untrack));
   }
 
@@ -5325,7 +6026,7 @@
   /** @return {!Element} The three-stat header bar (follows the card filter). */
   function renderBenefitStats() {
     const s = benefitStats(state.benefits, state.cards, Date.now(),
-      state.benefitCardFilter);
+      currentCardFilter('benefitCardFilter'));
     const tile = (valCls, value, label, sub) => {
       const c = el('div', {class: 'c'});
       c.append(el('div', {class: `bval ${valCls}`, text: value}));
@@ -5808,25 +6509,15 @@
     shell.append(body);
   }
 
-  // ---- helpers for card family / raw account -------------------------------
-
-  /**
-   * cardDisplayDigits works on a raw account; snapshot only kept `shortName`,
-   * which already embeds the digits, so re-derive from the label.
-   * @param {!CardSnapshot} card Card.
-   * @return {!Object} A shim account for cardDisplayDigits.
-   */
-  function cardRaw(card) {
-    const m = /···(\d+)/.exec(card.shortName || '');
-    return {display_account_number: m ? m[1] : ''};
-  }
-
   // ---- selection helpers ---------------------------------------------------
 
   /** @param {!Element} body Panel body. */
   function selectAllVisible(body) {
+    state.prunedCount = 0;
+    panelRoot?.getElementById('cselnote')?.remove();
+    const cf = currentCardFilter('cardFilter');
     for (const group of visibleOffers()) {
-      const addable = addableCards(group);
+      const addable = addableCards(group, cf);
       if (addable.length) {
         state.selected.set(group.key, new Set(addable.map((c) => c.token)));
       }
@@ -5836,6 +6527,8 @@
 
   /** @param {!Element} body Panel body. */
   function clearSelection(body) {
+    state.prunedCount = 0;
+    panelRoot?.getElementById('cselnote')?.remove();
     state.selected.clear();
     renderRows(body);
   }
@@ -5849,6 +6542,7 @@
    * @return {!Promise<void>} Resolves when the run finishes.
    */
   async function runSelected(presetTasks) {
+    state.prunedCount = 0;
     const tasks = presetTasks || buildTasks();
     if (tasks.length === 0) return;
     if (presetTasks) return doRun(tasks, true);
@@ -6128,13 +6822,15 @@
     else renderWideAddable(shell);
   }
 
-  /** @return {!Array<!OfferGroup>} Wide-addable offers (query + 只看多卡). */
+  /** @return {!Array<!OfferGroup>} Wide-addable offers (query + cardFilter). */
   function visibleAddableWide() {
     const q = state.query;
+    const cf = currentCardFilter('cardFilter');
+    const multiOn = state.multiOnly && canFilterMulti(state.cards, cf);
     return state.offers.filter((g) => {
-      if (addableCards(g).length === 0) return false;
+      if (addableCards(g, cf).length === 0) return false;
       if (q && !g.name.toLowerCase().includes(q)) return false;
-      if (state.multiOnly && addableCards(g).length < 2) return false;
+      if (multiOn && addableCards(g, cf).length < 2) return false;
       return true;
     });
   }
@@ -6151,18 +6847,30 @@
     };
     const box = el('div', {class: 'wsearch'},
       el('span', {class: 'wsi', text: '⌕'}), search);
-    const multi = el('div',
-      {class: state.multiOnly ? 'wcheckchip on' : 'wcheckchip'});
+    const multiEnabled =
+        canFilterMulti(state.cards, currentCardFilter('cardFilter'));
+    const multiOn = state.multiOnly && multiEnabled;
+    const multi = el('div', {
+      class: `wcheckchip${multiOn ? ' on' : ''}${multiEnabled ? '' : ' off'}`,
+      ...(multiEnabled ? {} : {'aria-disabled': 'true'}),
+    });
     const bx = el('span', {class: 'bx'});
-    if (state.multiOnly) bx.innerHTML = CHECK_SVG;
+    if (multiOn) bx.innerHTML = CHECK_SVG;
     multi.append(bx, document.createTextNode(t('multiAddableOnly')));
-    multi.onclick = () => {
-      state.multiOnly = !state.multiOnly;
-      render();
-    };
+    if (multiEnabled) {
+      multi.onclick = () => {
+        state.multiOnly = !state.multiOnly;
+        render();
+      };
+    }
     const selall = el('div', {class: 'wlink', id: 'wselall'});
     top.append(el('div', {class: 'wctlrow'},
       wideSubPills(), box, multi, selall));
+    const {counts, allCount} = addableCardCounts();
+    top.append(el('div', {class: 'cselrow'},
+      renderCardSelect('cardFilter', counts, allCount)));
+    const pruneNote = renderPruneNotice();
+    if (pruneNote) top.append(pruneNote);
     top.append(el('div', {class: 'wcolh'},
       el('div', {class: 'cw-check'}),
       el('div', {class: 'cw-flex', text: t('colMerchantOffer')}),
@@ -6199,7 +6907,8 @@
    * @return {!Element} The row.
    */
   function renderWideAddableRow(g) {
-    const addable = addableCards(g);
+    const cf = currentCardFilter('cardFilter');
+    const addable = addableCards(g, cf);
     const chosen = () => state.selected.get(g.key) || new Set();
     const row = el('div', {class: 'wrow'});
     const check = el('input', {type: 'checkbox', class: 'cw-check'});
@@ -6255,14 +6964,17 @@
     if (state.selected.size > 0) {
       link.textContent = t('clearSelection');
       link.onclick = () => {
+        state.prunedCount = 0;
         state.selected.clear();
         render();
       };
     } else {
       link.textContent = t('selectAllAddable');
       link.onclick = () => {
+        state.prunedCount = 0;
+        const cf = currentCardFilter('cardFilter');
         for (const g of visibleAddableWide()) {
-          const a = addableCards(g);
+          const a = addableCards(g, cf);
           if (a.length) {
             state.selected.set(g.key, new Set(a.map((c) => c.token)));
           }
@@ -6289,10 +7001,11 @@
     const mode = effectiveAddedMode(hasCat);
     ctl.append(renderAddedGroupDropdown(hasCat, mode));
     top.append(ctl);
-    top.append(renderAddedCardChips());
-    // 按卡 sections and single-card filtering render status words, not chips,
-    // so the third column header follows suit.
-    const singleRead = mode === 'card' || state.addedCardFilter !== 'all';
+    top.append(renderAddedCardSelect(groups0));
+    // 按卡 sections and a one-card filter render status words, not chips, so
+    // the third column header follows suit.
+    const sel = cardFilterTokens(currentCardFilter('addedCardFilter'));
+    const singleRead = mode === 'card' || (!!sel && sel.length === 1);
     top.append(el('div', {class: 'wcolh'},
       el('div', {class: 'cw-flex', text: t('colMerchantOffer')}),
       el('div', {class: 'cw-exp', text: t('colExpiry')}),
@@ -6337,13 +7050,14 @@
       return;
     }
     const q = state.query;
-    const cf = state.addedCardFilter;
-    const single = cf !== 'all';
+    const sel = cardFilterTokens(currentCardFilter('addedCardFilter'));
+    // Exactly one card selected → the single-card reading (status words).
+    const cf = sel && sel.length === 1 ? sel[0] : 'all';
     const all = buildAddedIndex(state.cards, r.byToken);
     const mode = effectiveAddedMode(all.some((g) => g.category));
-    let groups = all.filter((g) =>
-      (!q || g.name.toLowerCase().includes(q)) &&
-      (!single || g.cards.some((c) => c.token === cf)));
+    // Rows read the index narrowed to the selected cards.
+    const groups = narrowedAddedGroups(r.byToken).filter((g) =>
+      !q || g.name.toLowerCase().includes(q));
     if (!groups.length) {
       scroll.append(el('div', {class: 'msg', style: 'padding:32px'},
         el('div', {class: 'note',
@@ -6351,10 +7065,6 @@
       return;
     }
     if (mode === 'card') {
-      if (single) {
-        groups = groups.map((g) =>
-          ({...g, cards: g.cards.filter((c) => c.token === cf)}));
-      }
       for (const cg of groupAddedBy(groups, 'card')) {
         scroll.append(renderWideCardSection(cg));
       }
@@ -6712,7 +7422,7 @@
     const box = el('div', {class: 'wsearch'},
       el('span', {class: 'wsi', text: '⌕'}), search);
     const s = benefitStats(state.benefits, state.cards, Date.now(),
-      state.benefitCardFilter);
+      currentCardFilter('benefitCardFilter'));
     const tile = (cls, val, label) => el('div', {class: 'wbtile'},
       el('div', {class: `n ${cls}`, text: val}),
       el('div', {class: 'l', text: label}));
@@ -6723,8 +7433,8 @@
       tiles.append(tile('navy', `${s.paybackPct}%`, t('feePayback')));
     }
     top.append(el('div', {class: 'wctlrow'}, box, tiles));
-    const chips = renderBenefitCardChips();
-    if (chips) top.append(chips);
+    const cardSelect = renderBenefitCardSelect();
+    if (cardSelect) top.append(cardSelect);
     shell.append(top);
     shell.append(el('div', {class: 'wscroll', id: 'wscroll'}));
     fillWideBenefitRows(shell);
@@ -6736,16 +7446,9 @@
     if (!scroll) return;
     scroll.textContent = '';
     const q = state.benefitQuery.trim().toLowerCase();
-    const cf = state.benefitCardFilter;
-    const single = cf !== 'all';
-    let groups = state.benefits.filter((g) => matchesBenefitQuery(g, q));
-    if (single) {
-      const now = Date.now();
-      groups = groups
-        .filter((g) => g.entries.some((e) => e.token === cf))
-        .map((g) => finalizeBenefitGroup(
-          {...g, entries: g.entries.filter((e) => e.token === cf)}, now));
-    }
+    const cf = currentCardFilter('benefitCardFilter');
+    const groups = narrowBenefitGroups(
+      state.benefits.filter((g) => matchesBenefitQuery(g, q)));
     const sections = buildBenefitPeriodGroups(groups);
     sections.forEach((pg, i) => {
       scroll.append(renderWideBenefitHeader(pg, i === 0));
@@ -6758,7 +7461,7 @@
             t('noBenefits')})));
     }
     const untrack = state.benefitsUntrackable.filter((u) =>
-      (!single || u.token === cf) &&
+      cardFilterHas(cf, u.token) &&
       (!q || u.name.toLowerCase().includes(q)));
     if (untrack.length) scroll.append(renderBenefitUntrackable(untrack));
   }

@@ -150,3 +150,13 @@ M1–M3 全部合并；用户已过 M0 与首次真实 enroll 冒烟；面板能
 - **积分与美元分账**（`isPointsRedemption`）：MR 积分 / 里程类 offer 的入账数值是点数不是钱（如 "Earn +1 Membership Rewards point…" 返 5000 点），按积分字段与 offer 文案识别，显示为「5,000 点 / pts」，**永不计入美元合计**；组内「共返」按 `$X + N 点` 分开展示，头部统计只算美元。积分入账同样算「已返现」参与 x/y 计数与置灰。
 - **数据获取**：`fetchRedeemedOffers`（`SAVINGS_LANDING`，兼容 page1 / 扁平数组两种形态，走 `retryTransient`）；首次切到「已加」才逐卡懒加载（capped 并发），缓存到下次面板刷新；失败显示重试条，不渲染误导性的全「未见返现」列表。
 - 到期天数为日历日差（7/7 看 7/9 = 还剩 2 天），无年份的 `M/D` 过期文本按"未来最近一次"解析。词表新增 15 个 key（双语，parity 测试覆盖）；版本 0.19.2 → 0.20.0；新增 `test/added.test.mjs`（59 个测试全绿）。
+
+---
+
+## 11. unreleased — 卡片多选下拉（设计稿 18a）
+
+- **动机**：多卡账户（6+ 张或含附属卡）下，「可加 / 已加 / Benefits」三处的横向卡片 chips 行（`.cfrow`）隐藏滚动条溢出，边栏 400px 内折页后的卡不易发现，且仅支持单选。
+- **筛选值扩展与纯函数**（`CardFilter = 'all' | string[]`，导出可测）：新增 `cardFilterTokens / cardFilterHas / normalizeCardFilter / toggleCardFilter / cardOptionParts / canFilterMulti / buildCardOptions / pruneSelectedToFilter`，并为 `addableCards(group, cardFilter)` 增加筛选参数；旧字符串单卡形式继续兼容，空选或选满全部可选卡自动归一为 `'all'`。`addedStats` 与 `benefitStats` 同步支持多卡集合（仅累计所选卡的入账/额度与年费）。
+- **统一组件 `CardSelect`**：三处共用（各自独立绑定 `cardFilter / addedCardFilter / benefitCardFilter`，互不串染；宽模式「可加 / 已加 / Benefits」同步复用）。触发器与菜单行共享 `cardOptionParts` 兜底链，展示「全部卡」/ 单卡名+尾号 / 叠放卡面+「N 张卡」，收窄态遵守双蓝规则用藏青 `--navy`；展开菜单按主卡/附属卡分组（含附属卡时显示组头），附各视图计数、同级按钮「只看这张」（悬停 / 键盘 `→` / 触屏常显）、读取失败卡 `⚠` 标记，≥6 张卡时带即时搜索；支持 `combobox[aria-controls] / listbox[aria-multiselectable] / option` 与键盘导航（`↑↓` / `→←` / `Space` 勾选 / `Enter` 单选 / `Esc` 或 `Tab` 移出就地收起），点击外部复用 `.ddscrim` 并与右上角分组下拉互斥。
+- **视图适配**：「可加」（边栏与宽模式）条件过滤「只看多卡」同步按 `addableCards(g, cf).length >= 2` 收窄，仅剩 1 张卡在作用域时自动禁用该开关；**目标卡作用域跟随卡片筛选**——勾选单个 offer、「全选可加」、行内可加徽标、展开的「选择目标卡」列表及底栏提交任务均只作用于当前筛选的卡，收窄筛选丢弃范围外已勾选卡时展示可关闭的轻提示条；「已加」与 Benefits 按所选卡集合重建/收窄分组，**恰好选 1 张卡**时沿用单卡文字态，**选 2+ 张卡**时展示限于所选卡的聚合计数与状态 chips。
+- 新增 `test/card-select.test.mjs` 并在 `added.test.mjs`、`benefits.test.mjs` 补多卡统计用例；词表新增 10 个双语 key。

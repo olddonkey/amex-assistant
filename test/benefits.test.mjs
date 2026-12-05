@@ -212,6 +212,32 @@ test('benefitStats narrows to a single card via cardFilter', () => {
   assert.equal(plat.annualFee, 695); // only the Platinum fee
 });
 
+test('benefitStats narrows to a multi-card selection', () => {
+  const benefits = [
+    {sorBenefitId: 'A', name: 'Dining', category: '', period: 'month',
+      periodEnd: '2026-07-31', target: 20, spent: 15, remaining: 5,
+      symbol: '$', token: 'PLAT', family: 'Platinum', digits: '1'},
+    {sorBenefitId: 'A2', name: 'Dining', category: '', period: 'month',
+      periodEnd: '2026-07-31', target: 20, spent: 5, remaining: 15,
+      symbol: '$', token: 'GOLD', family: 'Gold', digits: '2'},
+    {sorBenefitId: 'A3', name: 'Dining', category: '', period: 'month',
+      periodEnd: '2026-07-31', target: 10, spent: 10, remaining: 0,
+      symbol: '$', token: 'GREEN', family: 'Green', digits: '3'},
+  ];
+  const groups = buildBenefitIndex(benefits, NOW);
+  const cards = [card('PLAT', 'Platinum', '1'), card('GOLD', 'Gold', '2'),
+    card('GREEN', 'Green', '3')];
+
+  const two = benefitStats(groups, cards, NOW, ['PLAT', 'GOLD']);
+  assert.equal(two.redeemedYtd, 20); // 15 + 5, Green excluded
+  assert.equal(two.thisMonthUnused, 20); // 5 + 15
+  assert.equal(two.annualFee, 695 + 325); // Platinum + Gold fees only
+
+  // A one-element list reads exactly like the legacy token form.
+  assert.deepEqual(benefitStats(groups, cards, NOW, ['PLAT']),
+    benefitStats(groups, cards, NOW, 'PLAT'));
+});
+
 test('benefitPeriodTone goes amber only below 25% of the period', () => {
   // Documented anchors: 每月 19/31 stays grey, 每半年 38/182 turns amber.
   assert.equal(benefitPeriodTone('month', 19), 'gray');

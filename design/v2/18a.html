@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>body{margin:0;padding:32px;background:#f0eee9;font-family:'Public Sans','PingFang SC','Microsoft YaHei',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.dv-oid{font:600 10.5px ui-monospace,Menlo,monospace;padding:3px 7px;background:rgba(0,0,0,.08);color:#1a1a1a;border-radius:5px;text-decoration:none}
+.dv-olabel{display:flex;align-items:baseline;gap:8px;font:400 12px/1.3 system-ui,sans-serif;color:rgba(0,0,0,.6);margin:8px 0}
+.dv-opt{display:flex;flex-direction:column;gap:12px}
+.grid{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap}
+.cap{font:700 10.5px system-ui,sans-serif;color:#8A8F99;letter-spacing:.4px;margin:0 0 8px}
+.sw{width:18px;height:12px;border-radius:2px;flex-shrink:0;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}
+.sw.plat{background:linear-gradient(135deg,#dfe2e6,#b3b9c1)}
+.sw.gold{background:linear-gradient(135deg,#e9cd85,#c29a45)}
+.sw.blue{background:linear-gradient(135deg,#3a86c8,#154e88)}
+.sw.green{background:linear-gradient(135deg,#5aa06e,#2f6b45)}</style>
+</head><body>
+<div class="dv-opt" id="18a">
+  <div class="dv-olabel"><a class="dv-oid" href="#18a">18a</a>CardSelect — 横向滚动卡 chips 行改为纵向多选下拉(可加 / 已加 / Benefits 三处共用;藏青 #0B1F4E 表视图过滤;「只看多卡」保留右侧虚线 chip)</div>
+  <div class="grid">
+    <!-- Expanded dropdown in 400px sidebar -->
+    <div style="width:400px;border-radius:18px;corner-shape:superellipse(1.6);background:#F5F6F8;border:1px solid #E9EAEE;box-shadow:0 32px 80px -12px rgba(0,23,90,.2),0 2px 6px rgba(0,23,90,.05);overflow:hidden;padding:16px 16px 20px">
+      <div class="cap">展开态 · 多卡选中 + 搜索(≥6 张卡) + 主/附分组 + 悬停「只看这张」</div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <div style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #0B1F4E;color:#0B1F4E;font-size:11.5px;font-weight:600;border-radius:9px;corner-shape:superellipse(1.6);padding:7px 11px">
+          <span style="display:flex;flex-shrink:0"><span class="sw plat"></span><span class="sw gold" style="margin-left:-7px;box-shadow:-1px 0 0 1.5px #fff"></span></span>
+          <span>2 张卡</span>
+          <span style="margin-left:auto;font-size:9px;color:#5A5F6A">▴</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;background:#fff;border:1px dashed #C9CCD0;color:#5A5F6A;font-size:11.5px;font-weight:600;border-radius:18px;corner-shape:superellipse(1.6);padding:6px 12px;white-space:nowrap">只看多卡</div>
+      </div>
+
+      <div style="margin-top:4px;width:330px;background:#fff;border:1px solid #D8DCE3;border-radius:10px;corner-shape:superellipse(1.6);box-shadow:0 12px 32px -8px rgba(0,23,90,.25);padding:5px">
+        <div style="padding:2px 2px 6px">
+          <input value="" placeholder="搜索卡片或尾号" readonly style="width:100%;box-sizing:border-box;border:1px solid #D8DCE3;font:inherit;font-size:11.5px;border-radius:7px;padding:6px 9px;color:#1A1E28">
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;font-size:11.5px;color:#3A3F4A;border-bottom:1px solid #F2F3F5;margin-bottom:2px">
+          <span style="width:14px;height:14px;border-radius:3px;border:1.5px solid #B4B9C2;flex-shrink:0"></span>
+          <span style="flex:1">全部卡</span>
+          <span style="color:#6A6F7A;font-weight:500">143</span>
+        </div>
+        <div style="font-size:10.5px;font-weight:600;color:#6A6F7A;letter-spacing:.2px;padding:8px 9px 3px">主卡</div>
+        <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;font-size:11.5px;color:#0B1F4E;font-weight:700;border-radius:7px">
+          <span style="width:14px;height:14px;border-radius:3px;background:#0B1F4E;color:#fff;font-size:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0">✓</span>
+          <span class="sw plat"></span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Platinum</span>
+          <span style="color:#5A5F6A;font-weight:500">…31004</span>
+          <span style="color:#6A6F7A;font-weight:500;min-width:18px;text-align:right">37</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;font-size:11.5px;color:#0B1F4E;font-weight:700;border-radius:7px">
+          <span style="width:14px;height:14px;border-radius:3px;background:#0B1F4E;color:#fff;font-size:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0">✓</span>
+          <span class="sw gold"></span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">American Express Gold</span>
+          <span style="color:#5A5F6A;font-weight:500">…2008</span>
+          <span style="color:#6A6F7A;font-weight:500;min-width:18px;text-align:right">29</span>
+        </div>
+        <!-- Hovered row revealing 只看这张 -->
+        <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;font-size:11.5px;color:#3A3F4A;background:#F5F6F8;border-radius:7px">
+          <span style="width:14px;height:14px;border-radius:3px;border:1.5px solid #B4B9C2;flex-shrink:0"></span>
+          <span class="sw blue"></span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Blue Cash Preferred</span>
+          <span style="color:#5A5F6A;font-weight:500">…1009</span>
+          <span style="color:#0A6ACB;font-size:10.5px;font-weight:600">只看这张</span>
+        </div>
+        <!-- Unreadable card row -->
+        <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;font-size:11.5px;color:#9CA1AB;border-radius:7px">
+          <span style="width:14px;height:14px;border-radius:3px;border:1.5px solid #B4B9C2;flex-shrink:0"></span>
+          <span class="sw plat"></span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Marriott Bonvoy Brilliant</span>
+          <span style="color:#5A5F6A;font-weight:500">…7002</span>
+          <span style="color:#9A6A00;font-size:10.5px;font-weight:600">⚠ 读取失败</span>
+        </div>
+        <div style="font-size:10.5px;font-weight:600;color:#6A6F7A;letter-spacing:.2px;padding:8px 9px 3px">附属卡</div>
+        <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;font-size:11.5px;color:#3A3F4A;border-radius:7px">
+          <span style="width:14px;height:14px;border-radius:3px;border:1.5px solid #B4B9C2;flex-shrink:0"></span>
+          <span class="sw plat"></span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Platinum</span>
+          <span style="color:#5A5F6A;font-weight:500">…31012</span>
+          <span style="color:#6A6F7A;font-weight:500;min-width:18px;text-align:right">12</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Trigger states -->
+    <div style="width:400px;border-radius:18px;corner-shape:superellipse(1.6);background:#F5F6F8;border:1px solid #E9EAEE;box-shadow:0 32px 80px -12px rgba(0,23,90,.2),0 2px 6px rgba(0,23,90,.05);padding:16px;display:flex;flex-direction:column;gap:14px">
+      <div>
+        <div class="cap">收起态 A · 默认(全部卡 — 中性描边)</div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <div style="flex:1;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #D8DCE3;color:#3A3F4A;font-size:11.5px;font-weight:600;border-radius:9px;padding:7px 11px">
+            <span>全部卡</span>
+            <span style="margin-left:auto;font-size:9px;color:#5A5F6A">▾</span>
+          </div>
+          <div style="background:#fff;border:1px dashed #C9CCD0;color:#5A5F6A;font-size:11.5px;font-weight:600;border-radius:18px;padding:6px 12px">只看多卡</div>
+        </div>
+      </div>
+      <div>
+        <div class="cap">收起态 B · 单卡筛选(卡名可截断,尾号始终完整)</div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <div style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #0B1F4E;color:#0B1F4E;font-size:11.5px;font-weight:600;border-radius:9px;padding:7px 11px">
+            <span class="sw blue"></span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Blue Cash Preferred</span>
+            <span style="margin-left:-4px;flex-shrink:0">…1009</span>
+            <span style="margin-left:auto;font-size:9px;color:#5A5F6A">▾</span>
+          </div>
+          <div style="background:rgba(11,31,78,.06);border:1px dashed #0B1F4E;color:#0B1F4E;font-size:11.5px;font-weight:700;border-radius:18px;padding:6px 12px">只看多卡</div>
+        </div>
+      </div>
+      <div>
+        <div class="cap">收起态 C · 多卡筛选(叠放前 3 张卡面 + 计数)</div>
+        <div style="display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #0B1F4E;color:#0B1F4E;font-size:11.5px;font-weight:600;border-radius:9px;padding:7px 11px">
+          <span style="display:flex;flex-shrink:0"><span class="sw plat"></span><span class="sw gold" style="margin-left:-7px;box-shadow:-1px 0 0 1.5px #fff"></span><span class="sw green" style="margin-left:-7px;box-shadow:-1px 0 0 1.5px #fff"></span></span>
+          <span>3 张卡</span>
+          <span style="margin-left:auto;font-size:9px;color:#5A5F6A">▾</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body></html>
